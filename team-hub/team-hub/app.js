@@ -4816,8 +4816,8 @@ PAGES.organization = async function (el) {
   const [teamRes, assignRes, inviteRes, auditRes] = await Promise.all([
     sb.from('teams').select('id,name').eq('organization_id', org.id).order('name'),
     sb.from('organization_team_memberships').select('id,team_id,user_id,role,status,created_at').eq('organization_id', org.id).order('created_at'),
-    sb.from('organization_invitations').select('id,email,role,expires_at,accepted_at,revoked_at,created_at').eq('organization_id', org.id).order('created_at', { ascending: false }),
-    sb.from('organization_audit_events').select('id,actor_user_id,action,entity_type,entity_id,created_at').eq('organization_id', org.id).order('created_at', { ascending: false }).limit(25)
+    canManageOrg ? sb.from('organization_invitations').select('id,email,role,expires_at,accepted_at,revoked_at,created_at').eq('organization_id', org.id).order('created_at', { ascending: false }) : Promise.resolve({ data: [], error: null }),
+    canManageOrg ? sb.from('organization_audit_events').select('id,actor_user_id,action,entity_type,entity_id,created_at').eq('organization_id', org.id).order('created_at', { ascending: false }).limit(25) : Promise.resolve({ data: [], error: null })
   ]);
   if (!el.isConnected || S.route !== 'organization') return;
   const missingOps = [teamRes, assignRes, inviteRes, auditRes].some(r => r.error);
@@ -4833,13 +4833,14 @@ PAGES.organization = async function (el) {
   const assignments = assignRes.data || [];
   const invitations = inviteRes.data || [];
   const audit = auditRes.data || [];
-  const memberIds = Array.from(new Set(assignments.map(x => x.user_id).concat((await sb.from('organization_members').select('user_id').eq('organization_id', org.id)).data || [])));
+  const orgMembersRes = await sb.from('organization_members').select('user_id').eq('organization_id', org.id);
+  const memberIds = Array.from(new Set(assignments.map(x => x.user_id).concat((orgMembersRes.data || []).map(x => x.user_id))));
   const [profilesRes] = await Promise.all([
     memberIds.length ? sb.from('profiles').select('id,display_name,ign,discord').in('id', memberIds) : Promise.resolve({ data: [] })
   ]);
   const names = new Map((profilesRes.data || []).map(p => [p.id, p.display_name || p.ign || p.discord || 'Member']));
   const teamNameById = new Map(teams.map(t => [String(t.id), t.name]));
-  const memberOptions = Array.from(new Set(assignments.map(a => a.user_id))).map(id =>
+  const memberOptions = memberIds.map(id =>
     '<option value="' + esc(id) + '">' + esc(names.get(id) || 'Organization member') + '</option>').join('');
   const teamOptions = teams.map(t => '<option value="' + esc(t.id) + '">' + esc(t.name) + '</option>').join('');
   const inviteRows = invitations.map(i => {
@@ -4857,7 +4858,7 @@ PAGES.organization = async function (el) {
   panel.style.marginTop = '14px';
   panel.innerHTML =
     '<section class="card stack"><div class="row spread"><div><div class="eyebrow">ACCESS MANAGEMENT</div><h2>Organization invitations</h2></div><span class="pill">' + invitations.filter(i => !i.accepted_at && !i.revoked_at && new Date(i.expires_at) > new Date()).length + ' pending</span></div>' +
-    (canManageOrg ? '<form id="org-invite-form" class="row" style="gap:8px;flex-wrap:wrap"><input name="email" type="email" placeholder="player@example.com" required style="flex:1;min-width:190px"><select name="role"><option value="player">Player</option><option value="coach">Coach</option><option value="head_coach">Head coach</option><option value="analyst">Analyst</option><option value="general_manager">General manager</option><option value="guest">Guest</option><option value="org_admin">Organization admin</option></select><button class="btn" type="submit">Create invite link</button></form><p class="small muted">Links are bound to the invited email, expire in 7 days, and can only be accepted once. Copy and send the link yourself; automatic email delivery is not configured yet.</p>' : '<p class="muted">Only organization owners and admins can invite members.</p>') +
+    (canManageOrg ? '<form id="org-invite-form" class="row" style="gap:8px;flex-wrap:wrap"><input name="email" type="email" placeholder="player@example.com" required style="flex:1;min-width:190px"><select name="role"><option value="player">Player</option><option value="coach">Coach</option><option value="head_coach">Head coach</option><option value="analyst">Analyst</option><option value="general_manager">General manager</option><option value="guest">Guest</option><option value="org_admin">Organization admin</option></select><select name="team_ids" multiple size="3" aria-label="Optional team assignments">' + teamOptions + '</select><button class="btn" type="submit">Create invite link</button></form><p class="small muted">Links are bound to the invited email, expire in 7 days, and can only be accepted once. Select one or more teams to include assignments. Copy and send the link yourself; automatic email delivery is not configured yet.</p>' : '<p class="muted">Only organization owners and admins can invite members.</p>') +
     '<div class="tablewrap"><table><thead><tr><th>Email</th><th>Role</th><th>Status</th><th>Expires</th><th></th></tr></thead><tbody>' + (inviteRows || '<tr><td colspan="5" class="muted">No invitations yet.</td></tr>') + '</tbody></table></div></section>' +
     '<section class="card stack"><div class="row spread"><div><div class="eyebrow">ROSTER STRUCTURE</div><h2>Multi-team assignments</h2></div><span class="pill">' + assignments.filter(a => a.status === 'active').length + ' active</span></div>' +
     (canManageOrg ? '<form id="org-assignment-form" class="row" style="gap:8px;flex-wrap:wrap"><select name="user_id" required style="flex:1;min-width:170px"><option value="">Choose member</option>' + memberOptions + '</select><select name="team_id" required><option value="">Choose team</option>' + teamOptions + '</select><select name="role"><option value="player">Player</option><option value="head_coach">Head coach</option><option value="coach">Coach</option><option value="analyst">Analyst</option><option value="guest">Guest</option></select><button class="btn" type="submit">Assign to team</button></form>' : '') +
@@ -4883,9 +4884,17 @@ PAGES.organization = async function (el) {
         expires_at: new Date(Date.now() + 7 * 86400000).toISOString()
       }]).select('id').single();
       if (error) throw error;
+      const selectedTeamIds = Array.from(inviteForm.elements.team_ids.selectedOptions).map(option => Number(option.value)).filter(Boolean);
+      if (selectedTeamIds.length) {
+        const { error: teamError } = await sb.from('organization_invitation_teams').insert(selectedTeamIds.map(team_id => ({ invitation_id: data.id, team_id })));
+        if (teamError) {
+          await sb.from('organization_invitations').update({ revoked_at: new Date().toISOString() }).eq('id', data.id);
+          throw teamError;
+        }
+      }
       const link = location.origin + location.pathname + '#/orginvite/' + token;
-      await navigator.clipboard.writeText(link);
-      toast('Invite link created and copied. Send it to ' + email + '.');
+      try { await navigator.clipboard.writeText(link); } catch (_) { window.prompt('Copy this invitation link:', link); }
+      toast('Invite link created. Send it to ' + email + '.');
       inviteForm.reset();
       PAGES.organization(el);
     } catch (err) {
@@ -4921,7 +4930,7 @@ PAGES.organization = async function (el) {
 };
 
 PAGES.orginvite = async function (el) {
-  const token = decodeURIComponent(location.hash.split('/')[1] || '');
+  const token = decodeURIComponent(location.hash.split('/')[2] || '');
   if (!S.session || !S.me) {
     el.innerHTML = '<section class="card stack"><div class="eyebrow">TEAM HUB INVITATION</div><h1>Sign in to accept</h1><p class="muted">Sign in with the email address this invitation was sent to, then reopen the invite link.</p><a class="btn" href="#/home">Go to sign in</a></section>';
     return;
