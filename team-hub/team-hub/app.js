@@ -1298,9 +1298,11 @@ async function uploadVodFile(file, storagePath, onProgress) {
   if (error || !data?.session?.access_token) throw new Error('Your sign-in session expired. Sign in again before uploading.');
   return await new Promise((resolve, reject) => {
     const upload = new window.tus.Upload(file, {
-      endpoint: CFG.SUPABASE_URL.replace(/\/$/, '') + '/storage/v1/upload/resumable',
+      endpoint: 'https://' + new URL(CFG.SUPABASE_URL).hostname.replace('.supabase.co', '.storage.supabase.co') + '/storage/v1/upload/resumable',
       retryDelays: [0, 3000, 5000, 10000, 20000],
       chunkSize: 6 * 1024 * 1024,
+      uploadDataDuringCreation: true,
+      removeFingerprintOnSuccess: true,
       headers: {
         authorization: 'Bearer ' + data.session.access_token,
         apikey: CFG.SUPABASE_ANON_KEY,
