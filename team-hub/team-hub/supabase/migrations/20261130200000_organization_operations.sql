@@ -332,8 +332,8 @@ begin
   insert into public.organization_team_memberships
     (organization_id, team_id, user_id, role, status, assigned_by)
   select invite.organization_id, it.team_id, caller,
-         case invite.role
-           when 'head_coach' then 'head_coach'
+         case
+           when invite.role in ('org_admin','general_manager','head_coach') then 'head_coach'
            when 'coach' then 'coach'
            when 'analyst' then 'analyst'
            when 'guest' then 'guest'
