@@ -1424,6 +1424,7 @@ async function reviewDetail(el, r, work) {
   if (canEmbed) ytListen($('#vplayer'));
   const seekTo = sec => { if (vi && vi.kind === 'file') { const player = $('#vodfile'); if (player) { player.currentTime = Math.max(0, Number(sec) || 0); player.play().catch(() => {}); player.scrollIntoView({ behavior: 'smooth', block: 'nearest' }); } return; } if (!canEmbed) { if (vi) window.open(vi.kind === 'yt' ? 'https://www.youtube.com/watch?v=' + vi.id + '&t=' + Math.round(sec) + 's' : vi.url, '_blank', 'noopener'); return; }
     const fr = $('#vplayer'); fr.src = embedSrc(vi, sec); ytListen(fr); fr.scrollIntoView({ behavior: 'smooth', block: 'nearest' }); };
+  el.addEventListener('click', e => { const t = e.target.closest('[data-vodseek]'); if (t) { e.preventDefault(); seekTo(Number(t.dataset.vodseek)); } });
   if (isOurs(r) || isStaff()) reviewRoundsPanel(el, r, vi, seekTo).catch(err => console.warn('rounds', err));
   if (isStaff()) clipsPanel(el, r, seekTo).catch(err => console.warn('clips', err));
   if (S.clipSeek != null) { const t = S.clipSeek; S.clipSeek = null; setTimeout(() => seekTo(t), 400); }
