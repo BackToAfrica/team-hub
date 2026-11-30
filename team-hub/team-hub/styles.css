@@ -984,3 +984,10 @@ input,select,textarea { background:#0b1524; border:1px solid #2c405b; color:#f4f
  .home-hero h1 { font-size:2rem; }
  .home-grid .panel { padding:16px; }
 }
+
+/* Organization workspace */
+.org-grid { display:grid; grid-template-columns:minmax(0,1.25fr) minmax(250px,.75fr); gap:16px; margin-top:16px; }
+.org-role-row { display:flex; align-items:center; justify-content:space-between; gap:12px; padding:10px 0; border-bottom:1px solid var(--line); font-size:.9rem; }
+.org-role-row:last-of-type { border-bottom:0; }
+.eyebrow { color:var(--accent); font-size:.68rem; font-weight:850; letter-spacing:1.5px; margin-bottom:7px; }
+@media(max-width:760px) { .org-grid { grid-template-columns:1fr; } }

@@ -171,7 +171,7 @@ const TABLES = {
 
 // --------------------------------------------------------------- database
 let sb = null;
-const S = { session: null, me: null, team: null, route: 'home', cache: {} };
+const S = { session: null, me: null, team: null, organization: null, organizationMembership: null, route: 'home', cache: {} };
 function teamName() { return (S.team && S.team.name) || TEAM; }
 // can this person edit a table (shared tables: owner only)
 // Assistant coaches and analysts can add and edit these (not the roster, members, team settings or map picks)
@@ -290,10 +290,20 @@ async function loadMe() {
   const { data } = await sb.from('profiles').select('*').eq('id', S.session.user.id).limit(1);
   S.me = (data && data[0]) || null;
   S.team = null;
+  S.organization = null;
+  S.organizationMembership = null;
   if (S.me && S.me.team_id) {
     const { data: t } = await sb.from('teams').select('*').eq('id', S.me.team_id).limit(1);
     S.team = (t && t[0]) || null;
     if (S.me.is_admin) { S.me.is_coach = true; S.me.approved = true; } // the app owner can run any team they open
+    if (S.team && S.team.organization_id) {
+      const [orgResult, membershipResult] = await Promise.all([
+        sb.from('organizations').select('*').eq('id', S.team.organization_id).maybeSingle(),
+        sb.from('organization_members').select('id, organization_id, user_id, role, status, created_at').eq('organization_id', S.team.organization_id).eq('user_id', S.me.id).maybeSingle()
+      ]);
+      if (!orgResult.error) S.organization = orgResult.data || null;
+      if (!membershipResult.error) S.organizationMembership = membershipResult.data || null;
+    }
   }
 }
 
@@ -448,16 +458,16 @@ function render() {
   if (me && !me.team_id) { renderOnboard(); return; }
   if (!me || !me.approved) { renderPending(); return; }
   const items = NAV.filter(navAllowed);
-  if (!items.some(n => n.r === S.route) && S.route !== 'player' && !((S.route === 'coach' || S.route === 'explore' || S.route === 'report' || S.route === 'tryouts' || S.route === 'attendance' || S.route === 'finder') && isStaff()) && S.route !== 'card' && !((S.route === 'owner' || S.route === 'health') && me.is_admin) && S.route !== 'account') S.route = 'home';
+  if (!items.some(n => n.r === S.route) && S.route !== 'player' && !((S.route === 'coach' || S.route === 'explore' || S.route === 'report' || S.route === 'tryouts' || S.route === 'attendance' || S.route === 'finder') && isStaff()) && S.route !== 'card' && !(S.route === 'organization' && isStaff()) && !((S.route === 'owner' || S.route === 'health') && me.is_admin) && S.route !== 'account') S.route = 'home';
   const ownerView = me.is_admin && S.team && S.team.owner_id !== me.id;
   const link = (r, label, i) => '<a href="#/' + r + '" class="' + (S.route === r ? 'active' : '') + '">' + icon(i) + '<span>' + esc(label) + '</span></a>';
   const groups = groupBy(items, 'g');
   const navHtml = groups.map(([g, list]) => '<div class="nav-g">' + esc(g) + '</div>' + list.map(n => link(n.r, n.label, n.i)).join('')).join('') +
     (isStaff() || me.is_admin ? '<div class="nav-g">Manage</div>' : '') +
-    (isStaff() ? link('coach', me.is_coach ? 'Coach panel' : 'Staff panel', 'gear') + link('report', 'Weekly report', 'doc') + link('tryouts', 'Tryouts', 'users') + link('attendance', 'Attendance', 'check') + link('finder', 'Scrim finder', 'swap') + link('explore', 'Other teams', 'eye') : '') +
+    (isStaff() ? link('coach', me.is_coach ? 'Coach panel' : 'Staff panel', 'gear') + link('report', 'Weekly report', 'doc') + link('tryouts', 'Tryouts', 'users') + link('attendance', 'Attendance', 'check') + link('finder', 'Scrim finder', 'swap') + link('explore', 'Other teams', 'eye') + (S.organization && S.organizationMembership && S.organizationMembership.status === 'active' ? link('organization', 'Organization', 'globe') : '') : '') +
     (me.is_admin ? link('owner', 'All teams', 'globe') + link('health', 'Health', 'bolt') : '') + installLinkHtml();
   $('#app').innerHTML =
-    '<div class="topbar"><button id="menubtn" aria-label="Menu">☰</button><span class="topbar-mark">TH</span><div class="topbar-title"><b>' + esc(teamName()) + '</b><span class="small muted">Competitive workspace</span></div><a class="topbar-profile" href="#/account">' + avatar(me, 30) + '<span>' + esc(firstName(me)) + '</span></a></div>' +
+    '<div class="topbar"><button id="menubtn" aria-label="Menu">☰</button><span class="topbar-mark">TH</span><div class="topbar-title"><b>' + esc(teamName()) + '</b><span class="small muted">Competitive workspace' + (S.organization ? ' · ' + esc(S.organization.name) : '') + '</span></div><a class="topbar-profile" href="#/account">' + avatar(me, 30) + '<span>' + esc(firstName(me)) + '</span></a></div>' +
     '<div class="layout"><aside class="sidebar" id="sidebar"><div class="brand"><span class="dot"></span><span class="bn">' + esc(teamName()) + '</span>' + (S.team && S.team.tag ? '<span class="tag">' + esc(S.team.tag) + '</span>' : '') + '</div>' +
     (ownerView ? '<a href="#/owner" class="ownerbar">Owner view: another team.<br><b>Back to all teams</b></a>' : '') +
     '<nav class="nav">' + navHtml + '</nav>' +
@@ -1734,6 +1744,83 @@ COACH.team = async function (box) {
     e.preventDefault();
     const { error } = await sb.from('teams').update({ name: e.target.name.value.trim(), tag: e.target.tag.value.trim().toUpperCase() || null }).eq('id', t.id);
     toast(error ? error.message : 'Saved'); if (!error) { await loadMe(); render(); }
+  };
+};
+
+
+PAGES.organization = async function (el) {
+  if (!isStaff()) {
+    el.innerHTML = '<div class="card"><h2>Staff access required</h2><p class="muted">The organization workspace is available to organization staff.</p></div>';
+    return;
+  }
+  if (!S.organization || !S.organizationMembership || S.organizationMembership.status !== 'active') {
+    el.innerHTML = '<div class="card"><h2>Organization workspace unavailable</h2><p class="muted">Your team has not been linked to an active organization yet. Organization features will appear after the organization foundation migration has been reviewed and enabled.</p></div>';
+    return;
+  }
+  const org = S.organization;
+  const membership = S.organizationMembership;
+  const canManage = ['owner', 'org_admin'].includes(membership.role);
+  const [{ data: members, error: memberError }, { data: profiles }] = await Promise.all([
+    sb.from('organization_members').select('user_id, role, status, created_at').eq('organization_id', org.id).order('created_at'),
+    // Phase one maps one legacy team to one organization. Keep profile reads team-scoped.
+    sb.from('profiles').select('id, display_name, ign, discord, approved').eq('team_id', S.me.team_id)
+  ]);
+  if (memberError) {
+    el.innerHTML = '<div class="card error">Could not load organization members: ' + esc(memberError.message) + '</div>';
+    return;
+  }
+  const list = members || [];
+  const profileMap = new Map((profiles || []).map(p => [p.id, p]));
+  const activeMembers = list.filter(member => member.status === 'active');
+  const counts = activeMembers.reduce((out, member) => { out[member.role] = (out[member.role] || 0) + 1; return out; }, {});
+  const suspendedCount = list.filter(member => member.status === 'suspended').length;
+  const roleNames = ['owner', 'org_admin', 'general_manager', 'head_coach', 'coach', 'analyst', 'player', 'guest'];
+  const displayRole = role => ({
+    owner: 'Owner', org_admin: 'Organization admin', general_manager: 'General manager',
+    head_coach: 'Head coach', coach: 'Coach', analyst: 'Analyst', player: 'Player', guest: 'Guest'
+  }[role] || role);
+  const staffCount = Object.keys(counts).filter(role => ['owner', 'org_admin', 'general_manager', 'head_coach', 'coach', 'analyst'].includes(role))
+    .reduce((total, role) => total + counts[role], 0);
+  const memberRows = list.map(member => {
+    const profile = profileMap.get(member.user_id);
+    const name = profile ? (profile.display_name || profile.ign || profile.discord || 'Team member') : 'Organization member';
+    return '<tr><td><b>' + esc(name) + '</b>' + (profile && profile.ign ? '<div class="small muted">' + esc(profile.ign) + '</div>' : '') +
+      '</td><td>' + esc(displayRole(member.role)) + '</td><td><span class="pill ' + (member.status === 'active' ? 'green' : 'yellow') + '">' + esc(member.status) +
+      '</span></td><td>' + fmtDate(member.created_at) + '</td></tr>';
+  }).join('');
+  el.innerHTML =
+    '<div class="page-h"><div><div class="eyebrow">ORGANIZATION WORKSPACE</div><h1>' + esc(org.name) +
+    '</h1><p class="muted">Manage the organization identity and view its current membership.</p></div><span class="pill green">' + esc(displayRole(membership.role)) + '</span></div>' +
+    '<div class="kpis">' + kpi(activeMembers.length, 'Active members') + kpi(staffCount, 'Staff') + kpi(counts.player || 0, 'Players') + kpi(suspendedCount, 'Suspended') + '</div>' +
+    '<div class="org-grid">' +
+      '<section class="card stack"><div class="row spread"><h2>Organization profile</h2><span class="pill">' + esc(S.team && S.team.name || 'Current team') + '</span></div>' +
+      (canManage ?
+        '<form id="orgprofile" class="stack"><label class="f"><span>Organization name</span><input name="name" value="' + esc(org.name) + '" minlength="2" maxlength="80" required></label>' +
+        '<label class="f"><span>Organization slug</span><input name="slug" value="' + esc(org.slug || '') + '" maxlength="48" pattern="[a-zA-Z0-9-]*" placeholder="your-org"></label>' +
+        '<button class="btn" type="submit">Save organization</button></form>' :
+        '<p class="muted">Only organization owners and admins can edit the organization profile.</p><div><b>' + esc(org.name) +
+        '</b><div class="small muted">' + esc(org.slug || 'No public slug configured') + '</div></div>') +
+      '<p class="small muted">Each existing Team Hub team is kept intact. This first release links one legacy team to one organization; multi-team organization management will be added after the access model is validated.</p></section>' +
+      '<section class="card stack"><h2>Role distribution</h2>' +
+      (roleNames.filter(role => counts[role]).map(role => '<div class="org-role-row"><span>' + esc(displayRole(role)) + '</span><b>' + counts[role] + '</b></div>').join('') || '<p class="muted">No membership records yet.</p>') +
+      '<div class="small muted">Organization roles are separate from team-level access.</div></section>' +
+    '</div>' +
+    '<section class="card stack" style="margin-top:14px"><div class="row spread"><h2>Organization members</h2><span class="small muted">' + list.length + ' total</span></div>' +
+    (list.length ? '<div class="tablewrap"><table><thead><tr><th>Member</th><th>Organization role</th><th>Status</th><th>Joined</th></tr></thead><tbody>' +
+      memberRows + '</tbody></table></div>' : '<p class="muted">No organization members have been added yet.</p>') +
+    '</section>';
+
+  const form = $('#orgprofile', el);
+  if (form) form.onsubmit = async event => {
+    event.preventDefault();
+    const name = form.elements.name.value.trim();
+    const slug = form.elements.slug.value.trim().toLowerCase().replace(/[^a-z0-9-]/g, '-').replace(/-+/g, '-').replace(/^-|-$/g, '') || null;
+    if (name.length < 2 || name.length > 80) { toast('Organization name must be 2–80 characters.'); return; }
+    const { error } = await sb.from('organizations').update({ name, slug, updated_at: new Date().toISOString() }).eq('id', org.id);
+    if (error) { toast('Could not save: ' + error.message); return; }
+    await loadMe();
+    toast('Organization updated');
+    PAGES.organization(el);
   };
 };
 
@@ -4714,6 +4801,153 @@ discordPanel = async function (box, after) {
   l.innerHTML = '<input type="checkbox" id="dcdigest"' + (st && st.digest !== false ? ' checked' : '') + '> Weekly report every Monday morning (results, attendance, check-ins, work on, this week\'s scrims)';
   r.insertBefore(l, r.lastElementChild);
   $('#dcdigest', l).onchange = async e => { const { error } = await sb.rpc('set_discord_digest', { p_on: e.target.checked }); toast(error ? error.message : 'Saved'); };
+};
+
+
+// =============================================================== ORGANIZATION OPERATIONS
+// Phase two UI: email-bound invitations, team assignments, and audit history.
+// These controls remain hidden until the additive operations migration is installed.
+const _orgFoundationPage = PAGES.organization;
+PAGES.organization = async function (el) {
+  await _orgFoundationPage(el);
+  if (!el.isConnected || S.route !== 'organization' || !S.organization || !S.organizationMembership) return;
+  const org = S.organization;
+  const canManageOrg = ['owner', 'org_admin'].includes(S.organizationMembership.role);
+  const [teamRes, assignRes, inviteRes, auditRes] = await Promise.all([
+    sb.from('teams').select('id,name').eq('organization_id', org.id).order('name'),
+    sb.from('organization_team_memberships').select('id,team_id,user_id,role,status,created_at').eq('organization_id', org.id).order('created_at'),
+    canManageOrg ? sb.from('organization_invitations').select('id,email,role,expires_at,accepted_at,revoked_at,created_at').eq('organization_id', org.id).order('created_at', { ascending: false }) : Promise.resolve({ data: [], error: null }),
+    canManageOrg ? sb.from('organization_audit_events').select('id,actor_user_id,action,entity_type,entity_id,created_at').eq('organization_id', org.id).order('created_at', { ascending: false }).limit(25) : Promise.resolve({ data: [], error: null })
+  ]);
+  if (!el.isConnected || S.route !== 'organization') return;
+  const missingOps = [teamRes, assignRes, inviteRes, auditRes].some(r => r.error);
+  if (missingOps) {
+    const panel = document.createElement('section');
+    panel.className = 'card stack';
+    panel.style.marginTop = '14px';
+    panel.innerHTML = '<div class="eyebrow">ORGANIZATION OPERATIONS</div><h2>Invitations, teams &amp; audit history</h2><p class="muted">The operations migration has not been enabled in this environment yet. The organization foundation remains available; invitations and multi-team management will appear after the second migration is tested.</p>';
+    el.appendChild(panel);
+    return;
+  }
+  const teams = teamRes.data || [];
+  const assignments = assignRes.data || [];
+  const invitations = inviteRes.data || [];
+  const audit = auditRes.data || [];
+  const orgMembersRes = await sb.from('organization_members').select('user_id').eq('organization_id', org.id);
+  const memberIds = Array.from(new Set(assignments.map(x => x.user_id).concat((orgMembersRes.data || []).map(x => x.user_id))));
+  const [profilesRes] = await Promise.all([
+    memberIds.length ? sb.from('profiles').select('id,display_name,ign,discord').in('id', memberIds) : Promise.resolve({ data: [] })
+  ]);
+  const names = new Map((profilesRes.data || []).map(p => [p.id, p.display_name || p.ign || p.discord || 'Member']));
+  const teamNameById = new Map(teams.map(t => [String(t.id), t.name]));
+  const memberOptions = memberIds.map(id =>
+    '<option value="' + esc(id) + '">' + esc(names.get(id) || 'Organization member') + '</option>').join('');
+  const teamOptions = teams.map(t => '<option value="' + esc(t.id) + '">' + esc(t.name) + '</option>').join('');
+  const inviteRows = invitations.map(i => {
+    const state = i.accepted_at ? 'Accepted' : i.revoked_at ? 'Revoked' : new Date(i.expires_at) < new Date() ? 'Expired' : 'Pending';
+    return '<tr><td><b>' + esc(i.email) + '</b></td><td>' + esc(i.role.replace(/_/g, ' ')) + '</td><td><span class="pill ' + (state === 'Accepted' ? 'green' : state === 'Pending' ? 'yellow' : '') + '">' + state + '</span></td><td>' + fmtDate(i.expires_at) + '</td>' +
+      '<td>' + (canManageOrg && state === 'Pending' ? '<button class="linkbtn" data-org-revoke="' + esc(i.id) + '">Revoke</button>' : '—') + '</td></tr>';
+  }).join('');
+  const assignmentRows = assignments.map(a =>
+    '<tr><td>' + esc(names.get(a.user_id) || 'Organization member') + '</td><td>' + esc(teamNameById.get(String(a.team_id)) || 'Team') + '</td><td>' + esc(a.role.replace(/_/g, ' ')) + '</td><td>' + esc(a.status) + '</td>' +
+    '<td>' + (canManageOrg ? '<button class="linkbtn" data-org-unassign="' + esc(a.id) + '">Remove</button>' : '—') + '</td></tr>').join('');
+  const auditRows = audit.map(a =>
+    '<tr><td>' + fmtDate(a.created_at) + '</td><td><b>' + esc(a.action) + '</b></td><td>' + esc(a.entity_type.replace(/_/g, ' ')) + '</td><td class="small muted">' + esc(a.entity_id || '—') + '</td></tr>').join('');
+  const panel = document.createElement('div');
+  panel.className = 'stack';
+  panel.style.marginTop = '14px';
+  panel.innerHTML =
+    '<section class="card stack"><div class="row spread"><div><div class="eyebrow">ACCESS MANAGEMENT</div><h2>Organization invitations</h2></div><span class="pill">' + invitations.filter(i => !i.accepted_at && !i.revoked_at && new Date(i.expires_at) > new Date()).length + ' pending</span></div>' +
+    (canManageOrg ? '<form id="org-invite-form" class="row" style="gap:8px;flex-wrap:wrap"><input name="email" type="email" placeholder="player@example.com" required style="flex:1;min-width:190px"><select name="role"><option value="player">Player</option><option value="coach">Coach</option><option value="head_coach">Head coach</option><option value="analyst">Analyst</option><option value="general_manager">General manager</option><option value="guest">Guest</option><option value="org_admin">Organization admin</option></select><select name="team_ids" multiple size="3" aria-label="Optional team assignments">' + teamOptions + '</select><button class="btn" type="submit">Create invite link</button></form><p class="small muted">Links are bound to the invited email, expire in 7 days, and can only be accepted once. Select one or more teams to include assignments. Copy and send the link yourself; automatic email delivery is not configured yet.</p>' : '<p class="muted">Only organization owners and admins can invite members.</p>') +
+    '<div class="tablewrap"><table><thead><tr><th>Email</th><th>Role</th><th>Status</th><th>Expires</th><th></th></tr></thead><tbody>' + (inviteRows || '<tr><td colspan="5" class="muted">No invitations yet.</td></tr>') + '</tbody></table></div></section>' +
+    '<section class="card stack"><div class="row spread"><div><div class="eyebrow">ROSTER STRUCTURE</div><h2>Multi-team assignments</h2></div><span class="pill">' + assignments.filter(a => a.status === 'active').length + ' active</span></div>' +
+    (canManageOrg ? '<form id="org-assignment-form" class="row" style="gap:8px;flex-wrap:wrap"><select name="user_id" required style="flex:1;min-width:170px"><option value="">Choose member</option>' + memberOptions + '</select><select name="team_id" required><option value="">Choose team</option>' + teamOptions + '</select><select name="role"><option value="player">Player</option><option value="head_coach">Head coach</option><option value="coach">Coach</option><option value="analyst">Analyst</option><option value="guest">Guest</option></select><button class="btn" type="submit">Assign to team</button></form>' : '') +
+    '<div class="tablewrap"><table><thead><tr><th>Member</th><th>Team</th><th>Role</th><th>Status</th><th></th></tr></thead><tbody>' + (assignmentRows || '<tr><td colspan="5" class="muted">No team assignments yet.</td></tr>') + '</tbody></table></div>' +
+    '<p class="small muted">These organization assignments do not change legacy team data or the currently active team in existing app pages.</p></section>' +
+    '<section class="card stack"><div class="row spread"><div><div class="eyebrow">ACCOUNTABILITY</div><h2>Organization activity</h2></div><span class="small muted">Latest 25 events</span></div>' +
+    '<div class="tablewrap"><table><thead><tr><th>When</th><th>Action</th><th>Record</th><th>Reference</th></tr></thead><tbody>' + (auditRows || '<tr><td colspan="4" class="muted">No activity recorded yet.</td></tr>') + '</tbody></table></div></section>';
+  el.appendChild(panel);
+
+  const inviteForm = $('#org-invite-form', panel);
+  if (inviteForm) inviteForm.onsubmit = async event => {
+    event.preventDefault();
+    const email = inviteForm.elements.email.value.trim().toLowerCase();
+    if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) { toast('Enter a valid email address.'); return; }
+    try {
+      const bytes = new Uint8Array(32); crypto.getRandomValues(bytes);
+      const token = Array.from(bytes).map(b => b.toString(16).padStart(2, '0')).join('');
+      const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(token));
+      const tokenHash = Array.from(new Uint8Array(digest)).map(b => b.toString(16).padStart(2, '0')).join('');
+      const { data, error } = await sb.from('organization_invitations').insert([{
+        organization_id: org.id, email, role: inviteForm.elements.role.value,
+        token_hash: tokenHash, invited_by: S.me.id,
+        expires_at: new Date(Date.now() + 7 * 86400000).toISOString()
+      }]).select('id').single();
+      if (error) throw error;
+      const selectedTeamIds = Array.from(inviteForm.elements.team_ids.selectedOptions).map(option => Number(option.value)).filter(Boolean);
+      if (selectedTeamIds.length) {
+        const { error: teamError } = await sb.from('organization_invitation_teams').insert(selectedTeamIds.map(team_id => ({ invitation_id: data.id, team_id })));
+        if (teamError) {
+          await sb.from('organization_invitations').update({ revoked_at: new Date().toISOString() }).eq('id', data.id);
+          throw teamError;
+        }
+      }
+      const link = location.origin + location.pathname + '#/orginvite/' + token;
+      try { await navigator.clipboard.writeText(link); } catch (_) { window.prompt('Copy this invitation link:', link); }
+      toast('Invite link created. Send it to ' + email + '.');
+      inviteForm.reset();
+      PAGES.organization(el);
+    } catch (err) {
+      toast('Could not create/copy invite: ' + (err && err.message ? err.message : String(err)));
+    }
+  };
+  const assignmentForm = $('#org-assignment-form', panel);
+  if (assignmentForm) assignmentForm.onsubmit = async event => {
+    event.preventDefault();
+    const userId = assignmentForm.elements.user_id.value;
+    const teamId = assignmentForm.elements.team_id.value;
+    if (!userId || !teamId) { toast('Choose a member and team.'); return; }
+    const { error } = await sb.from('organization_team_memberships').upsert([{
+      organization_id: org.id, team_id: Number(teamId), user_id: userId,
+      role: assignmentForm.elements.role.value, status: 'active', assigned_by: S.me.id
+    }], { onConflict: 'team_id,user_id' });
+    if (error) { toast('Assignment failed: ' + error.message); return; }
+    toast('Team assignment saved.');
+    PAGES.organization(el);
+  };
+  $('[data-org-revoke]', panel).forEach(button => button.onclick = async () => {
+    if (!confirm('Revoke this invitation?')) return;
+    const { error } = await sb.from('organization_invitations').update({ revoked_at: new Date().toISOString() }).eq('id', button.dataset.orgRevoke);
+    toast(error ? 'Could not revoke: ' + error.message : 'Invitation revoked.');
+    if (!error) PAGES.organization(el);
+  });
+  $('[data-org-unassign]', panel).forEach(button => button.onclick = async () => {
+    if (!confirm('Remove this team assignment?')) return;
+    const { error } = await sb.from('organization_team_memberships').delete().eq('id', Number(button.dataset.orgUnassign));
+    toast(error ? 'Could not remove assignment: ' + error.message : 'Team assignment removed.');
+    if (!error) PAGES.organization(el);
+  });
+};
+
+PAGES.orginvite = async function (el) {
+  const token = decodeURIComponent(location.hash.split('/')[2] || '');
+  if (!S.session || !S.me) {
+    el.innerHTML = '<section class="card stack"><div class="eyebrow">TEAM HUB INVITATION</div><h1>Sign in to accept</h1><p class="muted">Sign in with the email address this invitation was sent to, then reopen the invite link.</p><a class="btn" href="#/home">Go to sign in</a></section>';
+    return;
+  }
+  if (!/^[a-f0-9]{64}$/.test(token)) {
+    el.innerHTML = '<section class="card stack"><h1>Invalid invitation</h1><p class="muted">This invitation link is malformed. Ask the organization admin for a new link.</p></section>';
+    return;
+  }
+  el.innerHTML = '<section class="card stack"><div class="eyebrow">TEAM HUB INVITATION</div><h1>Accepting invitation…</h1><p class="muted">Checking the invited email and invitation status.</p></section>';
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(token));
+  const tokenHash = Array.from(new Uint8Array(digest)).map(b => b.toString(16).padStart(2, '0')).join('');
+  const { data, error } = await sb.rpc('accept_organization_invitation', { p_token_hash: tokenHash });
+  if (error) {
+    el.innerHTML = '<section class="card stack"><h1>Could not accept invitation</h1><p class="muted">' + esc(error.message) + '</p><p class="small muted">Check that you are signed in with the invited email address, and ask an admin for a fresh link if it expired or was already used.</p></section>';
+    return;
+  }
+  el.innerHTML = '<section class="card stack"><div class="eyebrow">INVITATION ACCEPTED</div><h1>You are now part of the organization.</h1><p class="muted">Your organization membership and invited team assignments have been activated. The existing team workspace remains on its current team until full team-context switching is enabled.</p><a class="btn" href="#/organization">Open organization workspace</a></section>';
 };
 
 // expose pure helpers for tests
