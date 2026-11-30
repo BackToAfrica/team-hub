@@ -171,6 +171,67 @@ create policy org_audit_read on public.organization_audit_events
   for select to authenticated
   using (public.has_organization_role(organization_id, array['owner','org_admin']));
 
+
+grant usage, select on sequence public.organization_team_memberships_id_seq to authenticated;
+
+-- Mirror future legacy profile team changes into the organization assignment layer.
+-- The legacy profiles.team_id remains the app's active-team source until the
+-- wider team-context refactor is completed.
+create or replace function private.sync_profile_organization_team_assignment()
+returns trigger
+language plpgsql
+security definer
+set search_path = pg_catalog, public, private, auth, pg_temp
+as $function$
+declare
+  org_id uuid;
+  assignment_role text;
+begin
+  if tg_op = 'UPDATE' and old.team_id is distinct from new.team_id and old.team_id is not null then
+    update public.organization_team_memberships
+       set status = 'suspended', updated_at = now()
+     where team_id = old.team_id and user_id = new.id and role <> 'team_owner';
+  end if;
+
+  if new.team_id is null then
+    return new;
+  end if;
+
+  select t.organization_id,
+         case
+           when t.owner_id = new.id then 'team_owner'
+           when coalesce(new.is_coach, false) then 'head_coach'
+           when new.staff_role ilike '%analyst%' then 'analyst'
+           when new.staff_role is not null then 'coach'
+           else 'player'
+         end
+    into org_id, assignment_role
+    from public.teams t
+   where t.id = new.team_id;
+
+  if org_id is not null then
+    insert into public.organization_team_memberships
+      (organization_id, team_id, user_id, role, status, assigned_by)
+    values
+      (org_id, new.team_id, new.id, assignment_role,
+       case when new.approved then 'active' else 'suspended' end, null)
+    on conflict (team_id, user_id) do update
+      set role = case when organization_team_memberships.role = 'team_owner'
+                      then 'team_owner' else excluded.role end,
+          status = excluded.status,
+          updated_at = now();
+  end if;
+  return new;
+end
+$function$;
+
+revoke all on function private.sync_profile_organization_team_assignment() from public, anon, authenticated;
+drop trigger if exists profiles_sync_organization_team_assignment on public.profiles;
+create trigger profiles_sync_organization_team_assignment
+after insert or update of team_id, approved, is_coach, staff_role
+on public.profiles
+for each row execute function private.sync_profile_organization_team_assignment();
+
 -- Keep privileged audit writes in a non-exposed schema. The trigger function is
 -- SECURITY DEFINER only so users cannot forge or edit audit events directly.
 create schema if not exists private;
