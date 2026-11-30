@@ -145,7 +145,7 @@ Deno.serve(async (req: Request) => {
       if (teamError || !teamId || !storagePath.startsWith(String(teamId) + "/") || storagePath.includes("..")) return response({ error: "Invalid VOD upload location for this team." }, 403);
       const fileName = String(body.file_name || "match-vod.mp4").slice(0, 180);
       const storageUri = "storage://" + BUCKET + "/" + storagePath;
-      const { data: signed, error: signError } = await admin.storage.from(BUCKET).createSignedUrl(storagePath, 3600);
+      const { data: signed, error: signError } = await admin.storage.from(BUCKET).createSignedUrl(storagePath, 86400);
       if (signError || !signed?.signedUrl) return response({ error: signError?.message || "Could not prepare the uploaded VOD for analysis." }, 500);
 
       const { data: review, error: reviewError } = await userClient.from("reviews").insert({
