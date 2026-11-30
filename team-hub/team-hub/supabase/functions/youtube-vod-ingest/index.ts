@@ -149,7 +149,7 @@ Deno.serve(async (req: Request) => {
       if (signError || !signed?.signedUrl) return response({ error: signError?.message || "Could not prepare the uploaded VOD for analysis." }, 500);
 
       const { data: review, error: reviewError } = await userClient.from("reviews").insert({
-        vod: storageUri, link: storageUri, title: "Analyzing " + fileName.replace(/\.[^.]+$/, ""),
+        vod: storageUri, link: null, title: "Analyzing " + fileName.replace(/\.[^.]+$/, ""),
         date: null, opponent: null, map: null, type: String(body.type || "Scrim").slice(0, 40),
         pov: String(body.pov || "").slice(0, 100) || null, whose: "Our team", summary: null, body: null,
         published: false
