@@ -190,8 +190,11 @@ const db = {
   async list(table, opts) {
     opts = opts || {};
     const cfg = TABLES[table] || {};
-    const source = table === 'reviews' ? (isStaff() ? 'staff_reviews' : 'player_reviews') : table;
-    let q = sb.from(source).select('*');
+    const source = table === 'reviews' && !isStaff() ? 'player_reviews' : table;
+    const columns = table === 'reviews' && isStaff()
+      ? 'id,created_at,date,title,opponent,type,map,vod,summary,body,team_id,starts_at,pov,whose,published'
+      : '*';
+    let q = sb.from(source).select(columns);
     if (opts.eq) for (const k in opts.eq) q = q.eq(k, opts.eq[k]);
     if (opts.gte) for (const k in opts.gte) q = q.gte(k, opts.gte[k]);
     if (CROSS_TABLES.includes(table) && S.me && S.me.team_id && !(opts.eq && 'team_id' in opts.eq)) q = q.eq('team_id', S.me.team_id);
@@ -1328,6 +1331,10 @@ function vodUploadModal() {
 
 async function reviewDetail(el, r, work) {
   if (!r) { el.innerHTML = empty('That review isn\'t here any more.', '<a class="btn small" href="#/reviews">All reviews</a>'); return; }
+  if (isStaff()) {
+    const { data: privateLink, error: privateLinkError } = await sb.rpc('get_review_private_link', { p_review_id: r.id });
+    if (!privateLinkError) r.link = privateLink;
+  }
   await loadTrackCtx().catch(() => null);
   const vi = videoInfo(r.vod), items = workFor(r, work), start = vi ? (vi.t || tsToSec(r.starts_at)) : 0;
   const vodJob = isStaff() ? await db.list('vod_analysis_jobs', { eq: { review_id: r.id }, limit: 1 }).then(rows => rows[0] || null).catch(() => null) : null;
