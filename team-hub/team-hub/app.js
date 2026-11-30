@@ -190,7 +190,7 @@ const db = {
   async list(table, opts) {
     opts = opts || {};
     const cfg = TABLES[table] || {};
-    const source = table === 'reviews' && !isStaff() ? 'player_reviews' : table;
+    const source = table === 'reviews' ? (isStaff() ? 'staff_reviews' : 'player_reviews') : table;
     let q = sb.from(source).select('*');
     if (opts.eq) for (const k in opts.eq) q = q.eq(k, opts.eq[k]);
     if (opts.gte) for (const k in opts.gte) q = q.gte(k, opts.gte[k]);
