@@ -1,6 +1,6 @@
 // Network-first service worker: works offline for the app shell, always fetches fresh when online.
-const CACHE = 'teamhub-v16';
-const SHELL = ['./', 'index.html', 'styles.css', 'app.js', 'config.js', 'manifest.webmanifest', 'icons/icon-192.png'];
+const CACHE = 'teamhub-v17';
+const SHELL = ['./', 'index.html', 'styles.css?v=20261130-redesign2', 'app.js?v=20261130-redesign2', 'config.js', 'manifest.webmanifest', 'icons/icon-192.png'];
 self.addEventListener('install', e => { e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL)).then(() => self.skipWaiting())); });
 self.addEventListener('activate', e => { e.waitUntil(self.clients.claim()); });
 self.addEventListener('fetch', e => {
