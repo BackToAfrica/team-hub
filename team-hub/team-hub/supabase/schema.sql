@@ -805,13 +805,29 @@ AS $function$
 $function$
 ;
 
-CREATE VIEW public.staff_reviews
-WITH (security_barrier = true)
-AS
-SELECT *
-FROM public.reviews
-WHERE team_id = (SELECT public.my_team())
-  AND (SELECT public.is_staff());
+CREATE OR REPLACE FUNCTION public.get_review_private_link(p_review_id bigint)
+ RETURNS text
+ LANGUAGE plpgsql
+ STABLE SECURITY DEFINER
+ SET search_path TO 'pg_catalog', 'public', 'pg_temp'
+AS $function$
+declare
+  result text;
+begin
+  if auth.uid() is null or not public.is_staff() then
+    raise exception 'Only team staff can access private review links.';
+  end if;
+
+  select r.link into result
+  from public.reviews r
+  where r.id = p_review_id
+    and r.team_id = public.my_team();
+
+  return result;
+end
+$function$
+;
+
 
 
 CREATE OR REPLACE FUNCTION public.join_team(p_code text)
@@ -1218,7 +1234,7 @@ GRANT SELECT (
   id, created_at, date, title, opponent, type, map, vod,
   summary, body, team_id, starts_at, pov, whose, published
 ) ON TABLE public.reviews TO authenticated;
-GRANT SELECT ON public.player_reviews, public.staff_reviews TO authenticated;
+GRANT SELECT ON public.player_reviews TO authenticated;
 REVOKE ALL PRIVILEGES ON TABLE public.profiles FROM anon, authenticated;
 GRANT SELECT ON TABLE public.profiles TO authenticated;
 GRANT UPDATE (display_name, ign, role, is_igl, is_trial, visibility, discord, discord_id, avatar_url, riot_id, rank, rank_rr, peak_rank, rank_updated, is_coach, staff_role, approved) ON TABLE public.profiles TO authenticated;
@@ -1230,6 +1246,8 @@ REVOKE ALL PRIVILEGES ON ALL SEQUENCES IN SCHEMA public FROM anon;
 GRANT ALL PRIVILEGES ON ALL SEQUENCES IN SCHEMA public TO authenticated, service_role;
 REVOKE EXECUTE ON ALL FUNCTIONS IN SCHEMA public FROM PUBLIC, anon;
 GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA public TO authenticated, service_role;
+REVOKE EXECUTE ON FUNCTION public.get_review_private_link(bigint) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.get_review_private_link(bigint) TO authenticated;
 GRANT EXECUTE ON FUNCTION public.public_team(text) TO anon;
 REVOKE EXECUTE ON FUNCTION public.ensure_roster_slot() FROM authenticated, service_role;
 REVOKE EXECUTE ON FUNCTION public.handle_new_user() FROM authenticated, service_role;
