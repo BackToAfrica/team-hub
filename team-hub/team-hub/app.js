@@ -1292,10 +1292,39 @@ PAGES.reviews = async function (el) {
     finally { btn.disabled = false; btn.textContent = 'Test connection'; }
   };
 };
+async function uploadVodFile(file, storagePath, onProgress) {
+  if (!window.tus || !window.tus.Upload) throw new Error('The resumable upload component did not load. Refresh the page and try again.');
+  const { data, error } = await sb.auth.getSession();
+  if (error || !data?.session?.access_token) throw new Error('Your sign-in session expired. Sign in again before uploading.');
+  return await new Promise((resolve, reject) => {
+    const upload = new window.tus.Upload(file, {
+      endpoint: CFG.SUPABASE_URL.replace(/\/$/, '') + '/storage/v1/upload/resumable',
+      retryDelays: [0, 3000, 5000, 10000, 20000],
+      chunkSize: 6 * 1024 * 1024,
+      headers: {
+        authorization: 'Bearer ' + data.session.access_token,
+        apikey: CFG.SUPABASE_ANON_KEY,
+        'x-upsert': 'false'
+      },
+      metadata: {
+        bucketName: 'team-vods',
+        objectName: storagePath,
+        contentType: file.type || 'video/mp4',
+        cacheControl: '3600'
+      },
+      onError: reject,
+      onProgress: (sent, total) => { if (onProgress) onProgress(Math.round((sent / total) * 100)); },
+      onSuccess: () => resolve(upload.url)
+    });
+    upload.start();
+  });
+}
+
 function vodUploadModal() {
   openModal('<div class="vod-upload-modal"><div class="eyebrow">AI MATCH IMPORT</div><h2>Upload a scrim VOD</h2><p class="muted small">Upload the actual video file and Team Hub will scan the recording for the match details. You can review everything before sharing it with players.</p><form id="vodupload" class="stack">' +
     '<label class="f"><span>VOD file *</span><input type="file" name="video" accept="video/mp4,video/quicktime,video/webm,video/x-matroska,video/x-msvideo,.mp4,.mov,.webm,.mkv,.avi" required></label>' +
     '<div class="vod-provider-hint">Supported formats: MP4, MOV, WebM, MKV, AVI · Maximum file size: 2 GB. The original recording is stored privately for your team.</div>' +
+    '<div id="vod-upload-progress" class="small muted" aria-live="polite" style="min-height:18px"></div>' +
     '<label class="f"><span>Our team name (helps identify our final score)</span><input name="our_team_name" placeholder="Enter your team name"></label>' +
     '<div class="vod-form-grid"><label class="f"><span>Recording type</span><select name="type"><option>Scrim</option><option>Official match</option><option>Practice</option><option>Pro reference</option></select></label><label class="f"><span>POV player (optional)</span><input name="pov" placeholder="Player IGN"></label></div>' +
     '<div class="vod-upload-note"><b>What AI will look for</b><span>Match title, opponent, date when visible, map, team names, final score, match result, duration, and a short match summary. Anything unclear stays blank for the coach to correct. AI video analysis uses your connected TwelveLabs account and may consume its video-analysis allowance.</span></div>' +
@@ -1313,10 +1342,12 @@ function vodUploadModal() {
           submit.textContent = 'Uploading video…';
           const cleanName = file.name.replace(/[^a-zA-Z0-9._-]+/g, '_').slice(-140) || 'match-vod.mp4';
           const storagePath = String(S.me.team_id) + '/' + Date.now() + '-' + cleanName;
-          const { error: uploadError } = await sb.storage.from('team-vods').upload(storagePath, file, {
-            cacheControl: '3600', upsert: false, contentType: file.type || 'video/mp4'
+          const progress = $('#vod-upload-progress', form);
+          await uploadVodFile(file, storagePath, percent => {
+            if (progress) progress.textContent = 'Uploading securely… ' + percent + '%';
+            submit.textContent = 'Uploading… ' + percent + '%';
           });
-          if (uploadError) throw uploadError;
+          if (progress) progress.textContent = 'Upload complete · starting AI analysis…';
           submit.textContent = 'Starting AI match analysis…';
           const { data, error } = await sb.functions.invoke('youtube-vod-ingest', { body: {
             action: 'ingest_upload', storage_path: storagePath, file_name: file.name,
