@@ -192,7 +192,7 @@ const db = {
     const cfg = TABLES[table] || {};
     const source = table === 'reviews' && !isStaff() ? 'player_reviews' : table;
     const columns = table === 'reviews' && isStaff()
-      ? 'id,created_at,date,title,opponent,type,map,vod,summary,body,team_id,starts_at,pov,whose,published'
+      ? 'id,created_at,date,title,opponent,type,map,vod,summary,body,team_id,starts_at,pov,whose,published,our_score,opponent_score,match_result,match_duration_seconds,score,team_a_name,team_b_name'
       : '*';
     let q = sb.from(source).select(columns);
     if (opts.eq) for (const k in opts.eq) q = q.eq(k, opts.eq[k]);
@@ -1270,7 +1270,7 @@ PAGES.reviews = async function (el) {
     '<div class="vod-content"><div class="vod-library-head"><div><div class="eyebrow">TEAM VIDEO LIBRARY</div><h2>Review library</h2><p class="muted small">' + (isStaff() ? 'Filter your team&#39;s scrims, official matches, and pro reference VODs.' : 'Watch the VODs your coaches have shared, with timestamps and player notes.') + '</p></div><div class="tabs"><a href="#/reviews" class="' + (!f ? 'active' : '') + '">All videos</a><a href="#/reviews/0/ours" class="' + (f === 'ours' ? 'active' : '') + '">Our team</a><a href="#/reviews/0/pro" class="' + (f === 'pro' ? 'active' : '') + '">Reference VODs</a></div></div>' +
     (filt.length ? '<div class="vgrid">' + filt.map(r => { const vi = videoInfo(r.vod); const n = workFor(r, work).filter(w => w.status !== 'Fixed').length;
       return '<a class="vcard" href="#/reviews/' + r.id + '">' + thumbHtml(vi) + '<div class="vb"><div class="t">' + esc(r.title || 'VOD review') + '</div>' +
-        '<div class="row small" style="gap:6px;margin-top:6px">' + (r.date ? '<span class="muted">' + fmtDate(r.date) + '</span>' : '') + (r.opponent ? '<span class="muted">vs ' + esc(r.opponent) + '</span>' : '') + (r.type ? '<span class="pill">' + esc(r.type) + '</span>' : '') + (r.map ? '<span class="pill">' + esc(r.map) + '</span>' : '') +
+        '<div class="row small" style="gap:6px;margin-top:6px">' + (r.date ? '<span class="muted">' + fmtDate(r.date) + '</span>' : '') + (r.opponent ? '<span class="muted">vs ' + esc(r.opponent) + '</span>' : '') + (r.type ? '<span class="pill">' + esc(r.type) + '</span>' : '') + (r.map ? '<span class="pill">' + esc(r.map) + '</span>' : '') + (r.score ? '<span class="pill green">' + esc(r.score) + '</span>' : '') +
         (isStaff() ? '<span class="pill ' + (r.published ? 'green' : '') + '">' + (r.published ? 'Shared with players' : 'Coach only') + '</span>' : '') +
         (n ? '<span class="pill red">' + n + ' to work on</span>' : '') + '</div></div></a>'; }).join('') + '</div>'
       : '<div class="vod-empty"><div class="vod-empty-icon">▶</div><h3>' + (isStaff() ? 'Your video library starts here' : 'No shared VOD reviews yet') + '</h3><p>' + (isStaff() ? 'Paste a YouTube, Twitch, or direct video link. Team Hub will create a review room so your staff can add notes, timestamps, and player action items.' : 'Your coaches have not shared a VOD review with the team yet. Shared videos, timestamps, and player notes will appear here.') + '</p>' + (isStaff() ? '<button class="btn" id="uploadvod-empty">Add your first VOD</button>' : '') + '</div>') +
