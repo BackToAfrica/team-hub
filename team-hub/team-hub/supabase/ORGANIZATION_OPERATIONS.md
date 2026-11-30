@@ -26,11 +26,11 @@ the migration and RLS tests pass on a disposable project.
 - Audit writes are trigger-managed; authenticated users cannot insert, update, or delete audit rows.
 - No service-role key or secret is used in the browser.
 
-## UI integration still required
-- Invite creation form with copyable one-time link (hash with Web Crypto SHA-256).
-- Invitation acceptance route.
-- Team assignment editor and organization/team context switcher.
-- Audit history table with filters and timestamps.
+## UI integration status
+- Implemented: invite creation form with copyable one-time link (Web Crypto SHA-256 digest).
+- Implemented: invitation acceptance route, including email-bound one-time validation.
+- Implemented: organization team-assignment editor and activity history table.
+- Still required: full active-team context switching across every existing app page; current pages continue using legacy `profiles.team_id`.
 - Automatic email delivery requires a separately configured trusted mail provider / Edge Function.
 
 ## Validation
