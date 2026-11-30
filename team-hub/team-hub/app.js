@@ -406,35 +406,35 @@ const ICONS = {
 };
 function icon(n) { return '<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + (ICONS[n] || '') + '</svg>'; }
 const NAV = [
-  { r: 'home', label: 'Home', sec: null, i: 'home', g: 'Team' },
+  { r: 'home', label: 'Home', sec: null, i: 'home', g: 'Overview' },
   { r: 'team', label: 'Team', sec: null, i: 'users', g: 'Team' },
   { r: 'schedule', label: 'Schedule', sec: null, i: 'cal', g: 'Team' },
-  { r: 'checkin', label: 'My check-ins', sec: 'checkin', i: 'check', g: 'Team' },
-  { r: 'stats', label: 'My stats', sec: 'my_stats', i: 'chart', g: 'Team' },
-  { r: 'workon', label: 'Work on', sec: 'reviews', i: 'target', g: 'Team' },
-  { r: 'practice', label: 'Practice plan', sec: null, i: 'route', g: 'Team' },
-  { r: 'goals', label: 'Season goals', sec: null, i: 'flag', g: 'Team' },
-  { r: 'live', label: 'Live match', sec: 'scouting', i: 'bolt', g: 'Prepare' },
-  { r: 'prep', label: 'Match prep center', sec: 'scouting', i: 'target', g: 'Prepare' },
-  { r: 'plans', label: 'Game plans', sec: 'scouting', i: 'flag', g: 'Prepare' },
-  { r: 'veto', label: 'Veto simulator', sec: 'team_stats', i: 'swap', g: 'Prepare', staff: true },
-  { r: 'maps', label: 'Map pool', sec: 'team_stats', i: 'map', g: 'Prepare' },
-  { r: 'analytics', label: 'Scrim analytics', sec: 'team_stats', i: 'chart', g: 'Prepare', staff: true },
-  { r: 'killmap', label: 'Kill maps', sec: 'team_stats', i: 'pin', g: 'Prepare', staff: true },
-  { r: 'strats', label: 'Strat board', sec: 'playbook', i: 'route', g: 'Prepare' },
-  { r: 'playbook', label: 'Playbook', sec: ['playbook', 'comms'], i: 'book', g: 'Prepare' },
-  { r: 'lineups', label: 'Lineups', sec: 'playbook', i: 'pin', g: 'Prepare' },
-  { r: 'comms', label: 'Comms', sec: 'comms', i: 'mic', g: 'Prepare' },
-  { r: 'scouting', label: 'Scouting', sec: 'scouting', i: 'eye', g: 'Prepare' },
-  { r: 'comps', label: 'Comp Checker', sec: 'comp_checker', i: 'shield', g: 'Prepare' },
-  { r: 'reviews', label: 'VOD reviews', sec: 'reviews', i: 'play', g: 'Prepare' },
-  { r: 'clips', label: 'Clip library', sec: null, i: 'play', g: 'Prepare' },
-  { r: 'patches', label: 'Patch notes', sec: 'patch_notes', i: 'doc', g: 'Prepare' },
-  { r: 'games', label: 'My games', sec: null, i: 'chart', g: 'Improve' },
-  { r: 'aim', label: 'Aim tracker', sec: null, i: 'cross', g: 'Improve' },
-  { r: 'paths', label: 'Training path', sec: null, i: 'route', g: 'Improve' },
-  { r: 'streaks', label: 'Streaks & goals', sec: null, i: 'flag', g: 'Improve' },
-  { r: 'notes', label: '1-on-1', sec: null, i: 'chat', g: 'Improve' }
+  { r: 'checkin', label: 'My check-ins', sec: 'checkin', i: 'check', g: 'Performance' },
+  { r: 'stats', label: 'My stats', sec: 'my_stats', i: 'chart', g: 'Performance' },
+  { r: 'workon', label: 'Work on', sec: 'reviews', i: 'target', g: 'Performance' },
+  { r: 'practice', label: 'Practice plan', sec: null, i: 'route', g: 'Development' },
+  { r: 'goals', label: 'Season goals', sec: null, i: 'flag', g: 'Development' },
+  { r: 'live', label: 'Live match', sec: 'scouting', i: 'bolt', g: 'Match prep' },
+  { r: 'prep', label: 'Match prep center', sec: 'scouting', i: 'target', g: 'Match prep' },
+  { r: 'plans', label: 'Game plans', sec: 'scouting', i: 'flag', g: 'Match prep' },
+  { r: 'veto', label: 'Veto simulator', sec: 'team_stats', i: 'swap', g: 'Match prep', staff: true },
+  { r: 'maps', label: 'Map pool', sec: 'team_stats', i: 'map', g: 'Match prep' },
+  { r: 'analytics', label: 'Scrim analytics', sec: 'team_stats', i: 'chart', g: 'Performance', staff: true },
+  { r: 'killmap', label: 'Kill maps', sec: 'team_stats', i: 'pin', g: 'Performance', staff: true },
+  { r: 'strats', label: 'Strat board', sec: 'playbook', i: 'route', g: 'Match prep' },
+  { r: 'playbook', label: 'Playbook', sec: ['playbook', 'comms'], i: 'book', g: 'Match prep' },
+  { r: 'lineups', label: 'Lineups', sec: 'playbook', i: 'pin', g: 'Match prep' },
+  { r: 'comms', label: 'Comms', sec: 'comms', i: 'mic', g: 'Match prep' },
+  { r: 'scouting', label: 'Scouting', sec: 'scouting', i: 'eye', g: 'Match prep' },
+  { r: 'comps', label: 'Comp Checker', sec: 'comp_checker', i: 'shield', g: 'Match prep' },
+  { r: 'reviews', label: 'VOD reviews', sec: 'reviews', i: 'play', g: 'Match prep' },
+  { r: 'clips', label: 'Clip library', sec: null, i: 'play', g: 'Match prep' },
+  { r: 'patches', label: 'Patch notes', sec: 'patch_notes', i: 'doc', g: 'Match prep' },
+  { r: 'games', label: 'My games', sec: null, i: 'chart', g: 'Development' },
+  { r: 'aim', label: 'Aim tracker', sec: null, i: 'cross', g: 'Development' },
+  { r: 'paths', label: 'Training path', sec: null, i: 'route', g: 'Development' },
+  { r: 'streaks', label: 'Streaks & goals', sec: null, i: 'flag', g: 'Development' },
+  { r: 'notes', label: '1-on-1', sec: null, i: 'chat', g: 'Development' }
 ];
 function navAllowed(n) {
   if (n.staff && !isStaff()) return false; // coach tools: veto, analytics, VOD reviews
@@ -457,7 +457,7 @@ function render() {
     (isStaff() ? link('coach', me.is_coach ? 'Coach panel' : 'Staff panel', 'gear') + link('report', 'Weekly report', 'doc') + link('tryouts', 'Tryouts', 'users') + link('attendance', 'Attendance', 'check') + link('finder', 'Scrim finder', 'swap') + link('explore', 'Other teams', 'eye') : '') +
     (me.is_admin ? link('owner', 'All teams', 'globe') + link('health', 'Health', 'bolt') : '') + installLinkHtml();
   $('#app').innerHTML =
-    '<div class="topbar"><button id="menubtn" aria-label="Menu">☰</button><span class="dot"></span><b>' + esc(teamName()) + '</b></div>' +
+    '<div class="topbar"><button id="menubtn" aria-label="Menu">☰</button><span class="topbar-mark">TH</span><div class="topbar-title"><b>' + esc(teamName()) + '</b><span class="small muted">Competitive workspace</span></div><a class="topbar-profile" href="#/account">' + avatar(me, 30) + '<span>' + esc(firstName(me)) + '</span></a></div>' +
     '<div class="layout"><aside class="sidebar" id="sidebar"><div class="brand"><span class="dot"></span><span class="bn">' + esc(teamName()) + '</span>' + (S.team && S.team.tag ? '<span class="tag">' + esc(S.team.tag) + '</span>' : '') + '</div>' +
     (ownerView ? '<a href="#/owner" class="ownerbar">Owner view: another team.<br><b>Back to all teams</b></a>' : '') +
     '<nav class="nav">' + navHtml + '</nav>' +
