@@ -190,7 +190,8 @@ const db = {
   async list(table, opts) {
     opts = opts || {};
     const cfg = TABLES[table] || {};
-    let q = sb.from(table).select('*');
+    const source = table === 'reviews' && !isStaff() ? 'player_reviews' : table;
+    let q = sb.from(source).select('*');
     if (opts.eq) for (const k in opts.eq) q = q.eq(k, opts.eq[k]);
     if (opts.gte) for (const k in opts.gte) q = q.gte(k, opts.gte[k]);
     if (CROSS_TABLES.includes(table) && S.me && S.me.team_id && !(opts.eq && 'team_id' in opts.eq)) q = q.eq('team_id', S.me.team_id);
@@ -423,7 +424,7 @@ const NAV = [
   { r: 'comms', label: 'Comms', sec: 'comms', i: 'mic', g: 'Prepare' },
   { r: 'scouting', label: 'Scouting', sec: 'scouting', i: 'eye', g: 'Prepare' },
   { r: 'comps', label: 'Comp Checker', sec: 'comp_checker', i: 'shield', g: 'Prepare' },
-  { r: 'reviews', label: 'VOD reviews', sec: 'reviews', i: 'play', g: 'Prepare', staff: true },
+  { r: 'reviews', label: 'VOD reviews', sec: 'reviews', i: 'play', g: 'Prepare' },
   { r: 'clips', label: 'Clip library', sec: null, i: 'play', g: 'Prepare' },
   { r: 'patches', label: 'Patch notes', sec: 'patch_notes', i: 'doc', g: 'Prepare' },
   { r: 'games', label: 'My games', sec: null, i: 'chart', g: 'Improve' },
@@ -1335,7 +1336,7 @@ async function reviewDetail(el, r, work) {
     '<div class="row small" style="gap:6px">' + (r.date ? '<span class="muted">' + fmtDate(r.date) + '</span>' : '') + (r.type ? '<span class="pill">' + esc(r.type) + '</span>' : '') + (r.map ? '<span class="pill">' + esc(r.map) + '</span>' : '') +
     (r.pov ? '<span class="pill">POV: ' + esc(r.pov) + '</span>' : '') + (r.whose ? '<span class="pill ' + (isOurs(r) ? 'green' : '') + '">' + esc(r.whose) + '</span>' : '') + '</div></div>' +
     '<div class="row">' + (vi ? '<a class="btn small ghost" href="' + esc(vi.url) + '" target="_blank" rel="noopener">Open on ' + (vi.kind === 'tw' ? 'Twitch' : vi.kind === 'yt' ? 'YouTube' : 'site') + '</a>' : '') +
-    (isStaff() && r.link ? linkHtml(r.link, 'Full review (coach)').replace('<a ', '<a class="btn small ghost" ') : '') + (isStaff() ? '<button class="btn small ghost" id="editrev">Edit</button>' : '') + (canEdit('reviews') ? '<button class="btn small ghost danger-t" id="delrev">Delete</button>' : '') + '</div></div>' +
+    (isStaff() && r.link ? linkHtml(r.link, 'Full review (coach)').replace('<a ', '<a class="btn small ghost" ') : '') + (isStaff() ? '<button class="btn small ' + (r.published ? 'ghost' : '') + '" id="togglepublish">' + (r.published ? 'Unshare from players' : 'Share with players') + '</button><button class="btn small ghost" id="editrev">Edit</button>' : '') + (canEdit('reviews') ? '<button class="btn small ghost danger-t" id="delrev">Delete</button>' : '') + '</div></div>' +
     (vodJob ? panel('Video analysis status', '<span class="pill">' + esc(vodJob.status.replace(/_/g, ' ')) + '</span>', '<div class="vod-job-progress"><div class="vod-job-track"><i style="width:' + Math.max(0, Math.min(100, Number(vodJob.progress) || 0)) + '%"></i></div><div class="row small" style="justify-content:space-between"><span>' + esc(String(vodJob.stage || 'Queued').replace(/_/g, ' ')) + '</span><b>' + Math.max(0, Math.min(100, Number(vodJob.progress) || 0)) + '%</b></div>' + (vodJob.status === 'awaiting_media' ? '<p class="small muted">The YouTube link is registered. Connect an authorized video-analysis asset to begin frame and round analysis.</p>' : '') + (vodJob.error_message ? '<p class="small" style="color:#ff858f">' + esc(vodJob.error_message) + '</p>' : '') + '</div>') : '') +
     '<div class="review-grid"><div class="vcol"><div class="player">' + (canEmbed ? '<iframe id="vplayer" src="' + esc(embedSrc(vi, start)) + '" allow="autoplay; fullscreen; picture-in-picture" allowfullscreen></iframe>' : '<div class="noembed">' + (vi ? '<a class="btn" href="' + esc(vi.url) + '" target="_blank" rel="noopener">Watch the VOD</a>' : 'No video link on this review.') + '</div>') + '</div>' +
       (start ? '<div class="small muted" style="margin-top:6px">Game starts at <button class="linkbtn" data-seek="' + start + '">' + fmtTs(start) + '</button></div>' : '') + '</div>' +
@@ -1379,6 +1380,14 @@ async function reviewDetail(el, r, work) {
       li.appendChild(document.createTextNode(' ')); li.appendChild(b);
     });
   }
+  if ($('#togglepublish')) $('#togglepublish').onclick = async () => {
+    const next = !r.published;
+    const btn = $('#togglepublish'); btn.disabled = true;
+    try {
+      await db.update('reviews', r.id, { published: next });
+      S.cache = {}; toast(next ? 'Review shared with your players' : 'Review hidden from players'); render();
+    } catch (err) { btn.disabled = false; toast('Could not update sharing: ' + err.message); }
+  };
   if ($('#editrev')) $('#editrev').onclick = () => editRow('reviews', r, () => { S.cache = {}; render(); });
   if ($('#delrev')) $('#delrev').onclick = async () => { if (!confirm('Delete the review "' + (r.title || 'VOD review') + '"? Work on items made from it stay on the board.')) return;
     try { await db.remove('reviews', r.id); S.cache = {}; toast('Review deleted'); location.hash = '#/reviews'; } catch (err) { toast('Couldn\'t delete: ' + err.message); } };
