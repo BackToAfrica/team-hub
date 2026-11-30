@@ -358,7 +358,9 @@ CREATE TABLE public.reviews (
   match_duration_seconds integer,
   score text,
   team_a_name text,
-  team_b_name text
+  team_b_name text,
+  team_a_score integer,
+  team_b_score integer
 );
 
 CREATE VIEW public.player_reviews
@@ -367,7 +369,7 @@ AS
 SELECT id, created_at, date, title, opponent, type, map, vod,
        starts_at, pov, whose, summary, body, team_id, published,
        our_score, opponent_score, match_result, match_duration_seconds,
-       score, team_a_name, team_b_name
+       score, team_a_name, team_b_name, team_a_score, team_b_score
 FROM public.reviews
 WHERE published = true;
 
@@ -1244,7 +1246,7 @@ GRANT SELECT (
   id, created_at, date, title, opponent, type, map, vod,
   summary, body, team_id, starts_at, pov, whose, published,
   our_score, opponent_score, match_result, match_duration_seconds,
-  score, team_a_name, team_b_name
+  score, team_a_name, team_b_name, team_a_score, team_b_score
 ) ON TABLE public.reviews TO authenticated;
 GRANT SELECT ON public.player_reviews TO authenticated;
 REVOKE ALL PRIVILEGES ON TABLE public.profiles FROM anon, authenticated;
