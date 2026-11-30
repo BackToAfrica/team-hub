@@ -467,7 +467,7 @@ function render() {
     (isStaff() ? link('coach', me.is_coach ? 'Coach panel' : 'Staff panel', 'gear') + link('report', 'Weekly report', 'doc') + link('tryouts', 'Tryouts', 'users') + link('attendance', 'Attendance', 'check') + link('finder', 'Scrim finder', 'swap') + link('explore', 'Other teams', 'eye') + (S.organization && S.organizationMembership && S.organizationMembership.status === 'active' ? link('organization', 'Organization', 'globe') : '') : '') +
     (me.is_admin ? link('owner', 'All teams', 'globe') + link('health', 'Health', 'bolt') : '') + installLinkHtml();
   $('#app').innerHTML =
-    '<div class="topbar"><button id="menubtn" aria-label="Menu">☰</button><span class="topbar-mark">TH</span><div class="topbar-title"><b>' + esc(teamName()) + '</b><span class="small muted">Competitive workspace</span></div><a class="topbar-profile" href="#/account">' + avatar(me, 30) + '<span>' + esc(firstName(me)) + '</span></a></div>' +
+    '<div class="topbar"><button id="menubtn" aria-label="Menu">☰</button><span class="topbar-mark">TH</span><div class="topbar-title"><b>' + esc(teamName()) + '</b><span class="small muted">Competitive workspace' + (S.organization ? ' · ' + esc(S.organization.name) : '') + '</span></div><a class="topbar-profile" href="#/account">' + avatar(me, 30) + '<span>' + esc(firstName(me)) + '</span></a></div>' +
     '<div class="layout"><aside class="sidebar" id="sidebar"><div class="brand"><span class="dot"></span><span class="bn">' + esc(teamName()) + '</span>' + (S.team && S.team.tag ? '<span class="tag">' + esc(S.team.tag) + '</span>' : '') + '</div>' +
     (ownerView ? '<a href="#/owner" class="ownerbar">Owner view: another team.<br><b>Back to all teams</b></a>' : '') +
     '<nav class="nav">' + navHtml + '</nav>' +
@@ -1771,7 +1771,9 @@ PAGES.organization = async function (el) {
   }
   const list = members || [];
   const profileMap = new Map((profiles || []).map(p => [p.id, p]));
-  const counts = list.reduce((out, member) => { out[member.role] = (out[member.role] || 0) + 1; return out; }, {});
+  const activeMembers = list.filter(member => member.status === 'active');
+  const counts = activeMembers.reduce((out, member) => { out[member.role] = (out[member.role] || 0) + 1; return out; }, {});
+  const suspendedCount = list.filter(member => member.status === 'suspended').length;
   const roleNames = ['owner', 'org_admin', 'general_manager', 'head_coach', 'coach', 'analyst', 'player', 'guest'];
   const displayRole = role => ({
     owner: 'Owner', org_admin: 'Organization admin', general_manager: 'General manager',
@@ -1789,7 +1791,7 @@ PAGES.organization = async function (el) {
   el.innerHTML =
     '<div class="page-h"><div><div class="eyebrow">ORGANIZATION WORKSPACE</div><h1>' + esc(org.name) +
     '</h1><p class="muted">Manage the organization identity and view its current membership.</p></div><span class="pill green">' + esc(displayRole(membership.role)) + '</span></div>' +
-    '<div class="kpis">' + kpi(list.length, 'Organization members') + kpi(staffCount, 'Staff') + kpi(counts.player || 0, 'Players') + '</div>' +
+    '<div class="kpis">' + kpi(activeMembers.length, 'Active members') + kpi(staffCount, 'Staff') + kpi(counts.player || 0, 'Players') + kpi(suspendedCount, 'Suspended') + '</div>' +
     '<div class="org-grid">' +
       '<section class="card stack"><div class="row spread"><h2>Organization profile</h2><span class="pill">' + esc(S.team && S.team.name || 'Current team') + '</span></div>' +
       (canManage ?
