@@ -872,3 +872,64 @@ pre.rtext { white-space: pre-wrap; font-size: .85rem; background: var(--panel-2)
 .lumap { position: relative; }
 .lupick .lumap { max-width: 320px; cursor: crosshair; }
 .lusteps { margin: 12px 0 0; padding-left: 20px; display: grid; gap: 6px; }
+
+
+/* =========================================================
+   Team Hub refresh — cleaner workspace shell
+   ========================================================= */
+:root {
+  --bg: #0a1019;
+  --bg-2: #0d1521;
+  --panel: #111c2a;
+  --panel-2: #172435;
+  --panel-3: #1e3045;
+  --line: #223246;
+  --line-2: #30465e;
+  --accent: #ff4655;
+  --accent-soft: rgba(255,70,85,.13);
+  --shadow: 0 14px 36px rgba(0,0,0,.22);
+}
+body { background: radial-gradient(ellipse at 78% -18%, rgba(255,70,85,.08), transparent 34%), var(--bg); }
+.sidebar { width: 258px; padding: 22px 14px 14px; background: rgba(9,15,24,.97); border-right-color: #1c2a3b; }
+.brand { padding: 5px 12px 22px; font-size: 1.02rem; letter-spacing: -.02em; }
+.brand .dot, .topbar-mark { background: linear-gradient(145deg,#ff6470,#e52e43); box-shadow: 0 0 22px rgba(255,70,85,.24); }
+.nav { padding-right: 2px; }
+.nav-g { padding: 20px 12px 7px; font-size: .66rem; letter-spacing: 1.35px; color: #71849a; }
+.nav a { min-height: 40px; padding: 9px 12px; margin: 2px 0; border-radius: 9px; color: #aab8c8; font-size: .9rem; }
+.nav a:hover { background: #152235; color: #f3f6fa; }
+.nav a.active { background: linear-gradient(90deg,rgba(255,70,85,.17),rgba(255,70,85,.07)); box-shadow: inset 2px 0 0 var(--accent); color: #fff; }
+.nav a.active .ic { color: #ff6875; }
+.ic { width: 18px; height: 18px; }
+.me { background: #111c2a; border-color: #25364b; padding: 11px; }
+.main { max-width: none; padding: 34px clamp(22px,3.2vw,52px) 90px; }
+.topbar { display: flex; align-items: center; gap: 12px; padding: 14px 28px; min-height: 66px; background: rgba(9,15,24,.82); border-bottom: 1px solid #1d2b3d; position: sticky; top: 0; z-index: 25; backdrop-filter: blur(16px); }
+.topbar > button { display: none; }
+.topbar-mark { width: 34px; height: 34px; border-radius: 10px; display: grid; place-items: center; color: white; font-size: .76rem; font-weight: 900; letter-spacing: -.05em; }
+.topbar-title { display: flex; flex-direction: column; line-height: 1.25; }
+.topbar-title b { font-size: .94rem; }
+.topbar-title .small { font-size: .72rem; }
+.topbar-profile { margin-left: auto; display: inline-flex; align-items: center; gap: 9px; color: #cbd5e1; font-size: .84rem; font-weight: 600; }
+.topbar-profile:hover { text-decoration: none; color: #fff; }
+.layout { min-height: calc(100vh - 66px); }
+.page-h { margin-bottom: 22px; }
+.page-h h1 { font-size: clamp(1.55rem,2.2vw,2rem); letter-spacing: -.04em; }
+.card, .panel, .command-center { border-color: #26384d; box-shadow: 0 8px 28px rgba(0,0,0,.13); }
+.card { border-radius: 14px; }
+.hero { border-radius: 16px; padding: 28px 30px; background: radial-gradient(90% 150% at 0% 0%,rgba(255,70,85,.22),transparent 62%),linear-gradient(125deg,#192a3d,#111d2c); }
+.hero h1 { letter-spacing: -.045em; }
+.btn { border-radius: 9px; font-weight: 650; }
+input, select, textarea { border-radius: 9px; }
+.tablewrap { border-radius: 10px; }
+.nav-g:first-child { padding-top: 2px; }
+@media (max-width: 860px) {
+  .topbar { padding: 10px 14px; min-height: 58px; }
+  .topbar > button { display: inline-flex; align-items: center; justify-content: center; }
+  .topbar-mark { width: 30px; height: 30px; }
+  .topbar-profile span { display: none; }
+  .layout { min-height: calc(100vh - 58px); }
+  .sidebar { width: min(290px,86vw); }
+  .main { padding: 20px 14px 80px; }
+}
+@media (min-width: 861px) {
+  .sidebar { top: 66px; height: calc(100vh - 66px); }
+}
