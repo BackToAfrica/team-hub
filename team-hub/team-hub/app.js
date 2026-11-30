@@ -1336,7 +1336,7 @@ async function reviewDetail(el, r, work) {
     if (!privateLinkError) r.link = privateLink;
   }
   await loadTrackCtx().catch(() => null);
-  const vi = videoInfo(r.vod), items = workFor(r, work), start = vi ? (vi.t || tsToSec(r.starts_at)) : 0;
+  const vi = videoInfo(r.vod), items = workFor(r, work), individualItems = items.filter(w => !isTeamWide(w)), teamItems = items.filter(isTeamWide), start = vi ? (vi.t || tsToSec(r.starts_at)) : 0;
   const vodJob = isStaff() ? await db.list('vod_analysis_jobs', { eq: { review_id: r.id }, limit: 1 }).then(rows => rows[0] || null).catch(() => null) : null;
   const revStats = (can('team_stats') || can('my_stats') || isStaff()) ? await db.list('player_stats', { eq: { review_id: r.id }, limit: 50 }).catch(() => []) : [];
   const canEmbed = vi && (vi.kind === 'yt' || vi.kind === 'tw');
@@ -1351,9 +1351,13 @@ async function reviewDetail(el, r, work) {
     '<div class="ncol">' +
       scrimStatsPanel(revStats, 'Player stats from this VOD') +
       (r.summary ? panel('Key takeaways', '', '<div class="md takeaways">' + md(String(r.summary).replace(/\s(\d\))\s/g, '\n$1 ')) + '</div>') : '') +
-      (items.length || isStaff() ? panel('Work on', '<div class="row" style="gap:10px">' + (isStaff() ? '<button class="btn small" id="addwork">＋ Add</button>' : '') + '<a class="small" href="#/workon">Work on board →</a></div>',
-        (isStaff() ? '<p class="small muted" style="margin:0 0 8px">Add what the team or a player needs to fix from this VOD' + (r.summary ? ', or press <b>→ Work on</b> next to a takeaway' : '') + '. It goes straight onto the Work on board, linked to this review.</p>' : '') +
-        (items.length ? items.map(w => workCard(w, { onSeek: true, coachView: isStaff() })).join('') : '<p class="small muted" style="margin:0">Nothing added from this VOD yet.</p>')) : '') +
+      (individualItems.length || isStaff() ? panel(isStaff() ? 'Individual player feedback' : 'Your individual feedback',
+        '<div class="row" style="gap:10px">' + (isStaff() ? '<button class="btn small" id="addindividual">＋ Add player feedback</button>' : '') + '<a class="small" href="#/workon">Work on board →</a></div>',
+        (isStaff() ? '<p class="small muted" style="margin:0 0 8px">Write feedback for one player at a time. Only that player and team staff can see their individual notes.</p>' : '<p class="small muted" style="margin:0 0 8px">Your coach’s personal feedback from this scrim. Other players cannot see these notes.</p>') +
+        (individualItems.length ? individualItems.map(w => workCard(w, { onSeek: true, coachView: isStaff() })).join('') : '<p class="small muted" style="margin:0">No individual feedback has been added for this scrim yet.</p>')) : '') +
+      (teamItems.length || isStaff() ? panel('Team-wide work on', '<div class="row" style="gap:10px">' + (isStaff() ? '<button class="btn small" id="addwork">＋ Add team note</button>' : '') + '<a class="small" href="#/workon">Work on board →</a></div>',
+        (isStaff() ? '<p class="small muted" style="margin:0 0 8px">Shared focus areas for the whole team from this VOD' + (r.summary ? ', or press <b>→ Work on</b> next to a takeaway' : '') + '.</p>' : '') +
+        (teamItems.length ? teamItems.map(w => workCard(w, { onSeek: true, coachView: isStaff() })).join('') : '<p class="small muted" style="margin:0">No team-wide action items from this VOD yet.</p>')) : '') +
       (r.body ? panel('Notes &amp; tips', '', '<div class="md notes">' + md(r.body) + '</div>') : (!r.summary && !items.length && !revStats.length ? empty('No notes on this review yet.') : '')) +
     '</div></div>';
   // timestamps in the notes become buttons that seek the video
@@ -1381,6 +1385,7 @@ async function reviewDetail(el, r, work) {
     const addWork = issue => editRow('work_on', { review_id: r.id, issue: issue || '', date: r.date || todayISO(), source: r.title || [r.opponent, r.type].filter(Boolean).join(' · ') || 'VOD review',
       watch: r.vod || '', player: 'Team', priority: 'Medium', status: 'Open', approved: true }, () => { S.cache = {}; render(); });
     if ($('#addwork')) $('#addwork').onclick = () => addWork('');
+    if ($('#addindividual')) $('#addindividual').onclick = () => individualWorkModal(r, () => { S.cache = {}; render(); });
     $$('.takeaways li, .takeaways p', el).filter(x => !x.closest('li')).forEach(li => {
       const txt = li.textContent.replace(/\s+/g, ' ').trim(); if (txt.length < 8) return;
       const b = document.createElement('button'); b.type = 'button'; b.className = 'linkbtn tk2w'; b.textContent = '→ Work on'; b.title = 'Add this to the Work on board';
@@ -1399,6 +1404,44 @@ async function reviewDetail(el, r, work) {
   if ($('#editrev')) $('#editrev').onclick = () => editRow('reviews', r, () => { S.cache = {}; render(); });
   if ($('#delrev')) $('#delrev').onclick = async () => { if (!confirm('Delete the review "' + (r.title || 'VOD review') + '"? Work on items made from it stay on the board.')) return;
     try { await db.remove('reviews', r.id); S.cache = {}; toast('Review deleted'); location.hash = '#/reviews'; } catch (err) { toast('Couldn\'t delete: ' + err.message); } };
+}
+
+// Coach workflow: create a private, player-specific action item directly from a scrim review.
+async function individualWorkModal(review, refresh) {
+  const roster = await teamPlayers();
+  const players = (roster.players || []).filter(p => p.user_id && p.ign && p.joined !== false);
+  if (!players.length) {
+    openModal('<h2>No linked players yet</h2><p class="muted">Add players to the roster and make sure each player has an in-game name (IGN) and an approved Team Hub account. Individual notes are matched to that IGN so only the right player can see them.</p><button class="btn" data-close>Close</button>');
+    return;
+  }
+  const areas = ['Comms', 'Utility', 'Trades', 'Opening duels', 'Executes', 'Retakes', 'Post-plant', 'Defense setups', 'Rotations', 'Economy', 'Positioning', 'Aim / mechanics', 'Mid-round calls'];
+  openModal('<div class="eyebrow">PLAYER DEVELOPMENT / SCRIM REVIEW</div><h2>Add individual feedback</h2><p class="small muted">This note is assigned to one player. It will appear in that player’s Work on list; teammates cannot see it.</p>' +
+    '<form id="individualwork" class="stack">' +
+    '<label class="f"><span>Player</span><select name="player" required>' + players.map(p => '<option value="' + esc(p.ign) + '">' + esc(p.name || p.ign) + (p.name && p.name !== p.ign ? ' · ' + esc(p.ign) : '') + '</option>').join('') + '</select></label>' +
+    '<div class="row" style="gap:8px"><label class="f grow"><span>Focus area</span><select name="area"><option value="">Choose an area</option>' + areas.map(a => '<option>' + esc(a) + '</option>').join('') + '</select></label><label class="f" style="width:130px"><span>Priority</span><select name="priority"><option>Medium</option><option>High</option><option>Low</option></select></label></div>' +
+    '<label class="f"><span>What did they need to improve? *</span><textarea name="issue" rows="4" required placeholder="Example: Took the first duel without waiting for the flash…"></textarea></label>' +
+    '<label class="f"><span>What should they do differently?</span><textarea name="tip" rows="3" placeholder="Example: Hold the angle until the initiator utility lands, then swing together…"></textarea></label>' +
+    '<label class="f"><span>Practice drill (optional)</span><textarea name="drill" rows="2" placeholder="A specific drill or habit to practise"></textarea></label>' +
+    '<div class="row"><button class="btn" type="submit">Save feedback for player</button><button class="btn ghost" type="button" data-close>Cancel</button></div></form>', m => {
+      $('#individualwork', m).onsubmit = async e => {
+        e.preventDefault();
+        const form = e.target, submit = $('button[type="submit"]', form);
+        submit.disabled = true; submit.textContent = 'Saving…';
+        try {
+          await db.insert('work_on', [{
+            team_id: S.me.team_id, review_id: review.id, date: review.date || todayISO(),
+            source: review.title || [review.opponent, review.type].filter(Boolean).join(' · ') || 'Scrim review',
+            player: form.player.value, area: form.area.value || null, issue: form.issue.value.trim(),
+            tip: form.tip.value.trim() || null, drill: form.drill.value.trim() || null,
+            priority: form.priority.value, status: 'Open', approved: true, watch: review.vod || null
+          }]);
+          closeModal(); S.cache = {}; toast('Private feedback saved for ' + form.player.value); if (refresh) refresh();
+        } catch (err) {
+          submit.disabled = false; submit.textContent = 'Save feedback for player';
+          toast('Could not save feedback: ' + (err.message || 'Unknown error'));
+        }
+      };
+    });
 }
 
 // ---- Work on: mistakes from VODs and how to avoid them
