@@ -361,6 +361,14 @@ SELECT id, created_at, date, title, opponent, type, map, vod,
        starts_at, pov, whose, summary, body, team_id, published
 FROM public.reviews;
 
+CREATE VIEW public.staff_reviews
+WITH (security_barrier = true)
+AS
+SELECT *
+FROM public.reviews
+WHERE team_id = (SELECT public.my_team())
+  AND (SELECT public.is_staff());
+
 CREATE TABLE public.roster (
   id bigserial NOT NULL,
   created_at timestamp with time zone DEFAULT now(),
@@ -1204,7 +1212,12 @@ CREATE POLICY work_on_staff ON public.work_on AS PERMISSIVE FOR ALL TO public US
 
 -- Data API privileges. RLS policies below enforce row-level access.
 GRANT ALL PRIVILEGES ON ALL TABLES IN SCHEMA public TO authenticated, service_role;
-GRANT SELECT ON public.player_reviews TO authenticated;
+REVOKE SELECT ON TABLE public.reviews FROM PUBLIC, anon, authenticated;
+GRANT SELECT (
+  id, created_at, date, title, opponent, type, map, vod,
+  summary, body, team_id, starts_at, pov, whose, published
+) ON TABLE public.reviews TO authenticated;
+GRANT SELECT ON public.player_reviews, public.staff_reviews TO authenticated;
 REVOKE ALL PRIVILEGES ON TABLE public.profiles FROM anon, authenticated;
 GRANT SELECT ON TABLE public.profiles TO authenticated;
 GRANT UPDATE (display_name, ign, role, is_igl, is_trial, visibility, discord, discord_id, avatar_url, riot_id, rank, rank_rr, peak_rank, rank_updated, is_coach, staff_role, approved) ON TABLE public.profiles TO authenticated;
