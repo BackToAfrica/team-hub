@@ -361,14 +361,6 @@ SELECT id, created_at, date, title, opponent, type, map, vod,
        starts_at, pov, whose, summary, body, team_id, published
 FROM public.reviews;
 
-CREATE VIEW public.staff_reviews
-WITH (security_barrier = true)
-AS
-SELECT *
-FROM public.reviews
-WHERE team_id = (SELECT public.my_team())
-  AND (SELECT public.is_staff());
-
 CREATE TABLE public.roster (
   id bigserial NOT NULL,
   created_at timestamp with time zone DEFAULT now(),
@@ -812,6 +804,15 @@ AS $function$
                    from public.profiles where id = auth.uid()), false)
 $function$
 ;
+
+CREATE VIEW public.staff_reviews
+WITH (security_barrier = true)
+AS
+SELECT *
+FROM public.reviews
+WHERE team_id = (SELECT public.my_team())
+  AND (SELECT public.is_staff());
+
 
 CREATE OR REPLACE FUNCTION public.join_team(p_code text)
  RETURNS text
