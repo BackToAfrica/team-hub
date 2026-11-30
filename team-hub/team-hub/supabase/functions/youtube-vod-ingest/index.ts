@@ -67,6 +67,25 @@ const metadataSchema = {
     match_result: { type: ["string", "null"], enum: ["Win", "Loss", "Draw", null] },
     duration_seconds: { type: ["integer", "null"] },
     summary: { type: ["string", "null"] },
+    player_performance: { type: "array", items: { type: "object", additionalProperties: false, properties: {
+      player: { type: ["string","null"] }, agent: { type: ["string","null"] }, kills: { type: ["integer","null"] }, deaths: { type: ["integer","null"] }, assists: { type: ["integer","null"] }, first_kills: { type: ["integer","null"] }, first_deaths: { type: ["integer","null"] }, hs_kills: { type: ["integer","null"] }, notes: { type: ["string","null"] }, confidence: { type: "string", enum: ["high","medium","low","unknown"] }
+    }, required: ["player","agent","kills","deaths","assists","first_kills","first_deaths","hs_kills","notes","confidence"] } },
+    round_timeline: { type: "array", items: { type: "object", additionalProperties: false, properties: {
+      round: { type: ["integer","null"] }, timestamp_seconds: { type: ["integer","null"] }, side: { type: ["string","null"] }, winner: { type: ["string","null"] }, score_after: { type: ["string","null"] }, description: { type: "string" }, notable_players: { type: "array", items: { type: "string" } }, confidence: { type: "string", enum: ["high","medium","low","unknown"] }
+    }, required: ["round","timestamp_seconds","side","winner","score_after","description","notable_players","confidence"] } },
+    opening_duels: { type: "array", items: { type: "object", additionalProperties: false, properties: {
+      round: { type: ["integer","null"] }, timestamp_seconds: { type: ["integer","null"] }, first_kill_player: { type: ["string","null"] }, first_death_player: { type: ["string","null"] }, winner: { type: ["string","null"] }, context: { type: "string" }, confidence: { type: "string", enum: ["high","medium","low","unknown"] }
+    }, required: ["round","timestamp_seconds","first_kill_player","first_death_player","winner","context","confidence"] } },
+    clutches: { type: "array", items: { type: "object", additionalProperties: false, properties: {
+      round: { type: ["integer","null"] }, timestamp_seconds: { type: ["integer","null"] }, player: { type: ["string","null"] }, situation: { type: "string" }, outcome: { type: ["string","null"] }, confidence: { type: "string", enum: ["high","medium","low","unknown"] }
+    }, required: ["round","timestamp_seconds","player","situation","outcome","confidence"] } },
+    utility_events: { type: "array", items: { type: "object", additionalProperties: false, properties: {
+      round: { type: ["integer","null"] }, timestamp_seconds: { type: ["integer","null"] }, player: { type: ["string","null"] }, agent: { type: ["string","null"] }, ability: { type: ["string","null"] }, observation: { type: "string" }, impact: { type: ["string","null"] }, confidence: { type: "string", enum: ["high","medium","low","unknown"] }
+    }, required: ["round","timestamp_seconds","player","agent","ability","observation","impact","confidence"] } },
+    coaching_points: { type: "array", items: { type: "object", additionalProperties: false, properties: {
+      timestamp_seconds: { type: ["integer","null"] }, player: { type: ["string","null"] }, area: { type: "string" }, issue: { type: "string" }, recommendation: { type: "string" }, priority: { type: "string", enum: ["High","Medium","Low"] }, confidence: { type: "string", enum: ["high","medium","low","unknown"] }
+    }, required: ["timestamp_seconds","player","area","issue","recommendation","priority","confidence"] } },
+    analysis_limitations: { type: "array", items: { type: "string" } },
     confidence: {
       type: "object",
       additionalProperties: false,
@@ -166,7 +185,7 @@ Deno.serve(async (req: Request) => {
         return response({ error: jobError.message }, 500);
       }
 
-      const prompt = `Analyze this video as a competitive VALORANT match VOD. Extract the match metadata from what is actually visible or audible in the recording. Do not guess, do not use today's date, and return null for any field that cannot be established with confidence. The date must be the date the match was played, only if explicitly visible in the video or clearly present in the recording. Identify the map for this recording, not other maps in a best-of series. Read the final match scoreboard (not a temporary half-time score) for the score. Identify both team names when visible. The user's team name, if provided, is: ${String(body.our_team_name || "not provided")}. Only fill our_score and opponent_score if you can confidently match that team name to one side; otherwise leave them null. Provide a concise summary of the match. Return only data matching the JSON schema.`;
+      const prompt = "Analyze this video as a competitive VALORANT match VOD. Extract metadata and a grounded coaching breakdown from visible evidence only. Never invent player names, kills, round outcomes, timestamps, utility usage, or dates. If the HUD or scoreboard is unreadable, use null or empty arrays and explain why. The match date must be explicitly visible or clearly stated; never use today. Identify only the map in this recording. Use the final scoreboard, not a half-time score. Our team name, if supplied: " + String(body.our_team_name || "not provided") + ". Only assign our/opponent scores if the team identity is clear. Include readable player scoreboard stats, important round timeline events, first-blood/first-death opening duels, clear 1vX clutches, notable visible utility usage/mistakes, and specific timestamped coaching points. Timestamps are seconds from video start. Keep lists concise and prioritize high-confidence evidence. Distinguish observed facts from recommendations. Return only data matching the JSON schema.";
       const analysisResponse = await fetch("https://api.twelvelabs.io/v1.3/analyze/tasks", {
         method: "POST",
         headers: { "x-api-key": apiKey, "Content-Type": "application/json", "Accept": "application/json" },
@@ -175,7 +194,7 @@ Deno.serve(async (req: Request) => {
           video: { type: "url", url: signed.signedUrl },
           prompt,
           temperature: 0.1,
-          max_tokens: 3000,
+          max_tokens: 8000,
           response_format: { type: "json_schema", json_schema: { name: "valorant_match_metadata", schema: metadataSchema } }
         }),
         signal: AbortSignal.timeout(30000)
