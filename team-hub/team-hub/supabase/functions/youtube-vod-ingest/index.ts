@@ -218,16 +218,18 @@ Deno.serve(async (req: Request) => {
       }
       const extracted = parseJsonResult(task.result ?? task.output ?? task.data ?? task);
       const date = safeDate(extracted.date);
+      const teamAScore = Number.isInteger(extracted.team_a_score) ? extracted.team_a_score : null;
+      const teamBScore = Number.isInteger(extracted.team_b_score) ? extracted.team_b_score : null;
       const patch: Record<string, unknown> = {
         title: String(extracted.title || "").slice(0, 180) || "VALORANT VOD review",
         date,
         opponent: String(extracted.opponent || "").slice(0, 120) || null,
         map: String(extracted.map || "").slice(0, 40) || null,
-        score: String(extracted.score || "").slice(0, 40) || null,
+        score: String(extracted.score || (teamAScore !== null && teamBScore !== null ? teamAScore + "-" + teamBScore : "")).slice(0, 40) || null,
         team_a_name: String(extracted.team_a_name || "").slice(0, 100) || null,
         team_b_name: String(extracted.team_b_name || "").slice(0, 100) || null,
-        team_a_score: Number.isInteger(extracted.team_a_score) ? extracted.team_a_score : null,
-        team_b_score: Number.isInteger(extracted.team_b_score) ? extracted.team_b_score : null,
+        team_a_score: teamAScore,
+        team_b_score: teamBScore,
         our_score: Number.isInteger(extracted.our_score) ? extracted.our_score : null,
         opponent_score: Number.isInteger(extracted.opponent_score) ? extracted.opponent_score : null,
         match_result: ["Win", "Loss", "Draw"].includes(extracted.match_result) ? extracted.match_result : null,
