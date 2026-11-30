@@ -132,7 +132,7 @@ const TABLES = {
   guides: { label: 'Guides (comms etc.)', builtin: true, order: 'sort', asc: true, req: 'title', fields: [
     F('title', 'Title'), F('section', 'Shown in', 'select', ['Section'], { options: ['comms', 'playbook', 'reviews', 'scouting'] }), F('body', 'Text (markdown)', 'long'), F('sort', 'Order', 'int')] },
   reviews: { label: 'VOD reviews', sheet: 'VOD Queue', order: 'date', req: 'vod', keep: r => !!(r.summary || r.body), fix: r => { if (!r.title) r.title = [r.opponent, r.type].filter(Boolean).join(' · ') || 'VOD review'; return r; }, fields: [
-    F('date', 'Date', 'date'), F('title', 'Title'), F('opponent', 'Opponent / teams', 'text', ['Opponent']), F('type', 'Type'), F('map', 'Map'), F('vod', 'VOD link', 'link'),
+    F('date', 'Date', 'date'), F('title', 'Title'), F('opponent', 'Opponent / teams', 'text', ['Opponent']), F('type', 'Type'), F('map', 'Map'), F('score', 'Final score'), F('team_a_name', 'Team A name'), F('team_b_name', 'Team B name'), F('team_a_score', 'Team A score', 'int'), F('team_b_score', 'Team B score', 'int'), F('our_score', 'Our team score', 'int'), F('opponent_score', 'Opponent score', 'int'), F('match_result', 'Result', 'select', ['Result'], { options: ['Win', 'Loss', 'Draw'] }), F('match_duration_seconds', 'Duration (seconds)', 'int'), F('vod', 'VOD link', 'link'),
     F('starts_at', 'Starts at'), F('pov', 'POV player'), F('whose', 'Whose POV', 'select', ['Whose POV'], { options: ['Our team', 'Opponent (vs us)', 'Other teams'] }),
     F('summary', 'Key takeaways', 'long', ['Notes from Claude', 'Key takeaways']), F('body', 'Notes & tips for players (markdown, timestamps like 12:34 become clickable)', 'long', ['Player notes (shown in app)', 'Player notes']),
     F('link', 'Coach-only doc link', 'link', ['Review'])] },
@@ -192,7 +192,7 @@ const db = {
     const cfg = TABLES[table] || {};
     const source = table === 'reviews' && !isStaff() ? 'player_reviews' : table;
     const columns = table === 'reviews' && isStaff()
-      ? 'id,created_at,date,title,opponent,type,map,vod,summary,body,team_id,starts_at,pov,whose,published,our_score,opponent_score,match_result,match_duration_seconds,score,team_a_name,team_b_name'
+      ? 'id,created_at,date,title,opponent,type,map,vod,summary,body,team_id,starts_at,pov,whose,published,our_score,opponent_score,match_result,match_duration_seconds,score,team_a_name,team_b_name,team_a_score,team_b_score'
       : '*';
     let q = sb.from(source).select(columns);
     if (opts.eq) for (const k in opts.eq) q = q.eq(k, opts.eq[k]);
