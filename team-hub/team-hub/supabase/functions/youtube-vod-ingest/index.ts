@@ -226,6 +226,8 @@ Deno.serve(async (req: Request) => {
         score: String(extracted.score || "").slice(0, 40) || null,
         team_a_name: String(extracted.team_a_name || "").slice(0, 100) || null,
         team_b_name: String(extracted.team_b_name || "").slice(0, 100) || null,
+        team_a_score: Number.isInteger(extracted.team_a_score) ? extracted.team_a_score : null,
+        team_b_score: Number.isInteger(extracted.team_b_score) ? extracted.team_b_score : null,
         our_score: Number.isInteger(extracted.our_score) ? extracted.our_score : null,
         opponent_score: Number.isInteger(extracted.opponent_score) ? extracted.opponent_score : null,
         match_result: ["Win", "Loss", "Draw"].includes(extracted.match_result) ? extracted.match_result : null,
