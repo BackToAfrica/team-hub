@@ -351,15 +351,25 @@ CREATE TABLE public.reviews (
   starts_at text,
   pov text,
   whose text,
-  published boolean DEFAULT false NOT NULL
+  published boolean DEFAULT false NOT NULL,
+  our_score integer,
+  opponent_score integer,
+  match_result text,
+  match_duration_seconds integer,
+  score text,
+  team_a_name text,
+  team_b_name text
 );
 
 CREATE VIEW public.player_reviews
 WITH (security_invoker = true)
 AS
 SELECT id, created_at, date, title, opponent, type, map, vod,
-       starts_at, pov, whose, summary, body, team_id, published
-FROM public.reviews;
+       starts_at, pov, whose, summary, body, team_id, published,
+       our_score, opponent_score, match_result, match_duration_seconds,
+       score, team_a_name, team_b_name
+FROM public.reviews
+WHERE published = true;
 
 CREATE TABLE public.roster (
   id bigserial NOT NULL,
@@ -1232,7 +1242,9 @@ GRANT ALL PRIVILEGES ON ALL TABLES IN SCHEMA public TO authenticated, service_ro
 REVOKE SELECT ON TABLE public.reviews FROM PUBLIC, anon, authenticated;
 GRANT SELECT (
   id, created_at, date, title, opponent, type, map, vod,
-  summary, body, team_id, starts_at, pov, whose, published
+  summary, body, team_id, starts_at, pov, whose, published,
+  our_score, opponent_score, match_result, match_duration_seconds,
+  score, team_a_name, team_b_name
 ) ON TABLE public.reviews TO authenticated;
 GRANT SELECT ON public.player_reviews TO authenticated;
 REVOKE ALL PRIVILEGES ON TABLE public.profiles FROM anon, authenticated;
@@ -1271,7 +1283,7 @@ create table if not exists public.vod_analysis_jobs (
   updated_at timestamptz not null default now(),
   team_id bigint not null default public.my_team(),
   review_id bigint not null references public.reviews(id) on delete cascade,
-  source text not null default 'youtube' check (source in ('youtube')),
+  source text not null default 'youtube' check (source in ('youtube','upload')),
   source_url text not null,
   youtube_video_id text not null,
   video_title text,
@@ -1298,3 +1310,23 @@ grant select, insert, update on public.vod_analysis_jobs to authenticated;
 create policy vod_jobs_staff_select on public.vod_analysis_jobs for select to authenticated using (team_id = public.my_team() and public.is_staff());
 create policy vod_jobs_staff_insert on public.vod_analysis_jobs for insert to authenticated with check (team_id = public.my_team() and public.is_staff());
 create policy vod_jobs_staff_update on public.vod_analysis_jobs for update to authenticated using (team_id = public.my_team() and public.is_staff()) with check (team_id = public.my_team() and public.is_staff());
+
+
+-- Private VOD file storage. Uploads are restricted to staff in their own team.
+INSERT INTO storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
+VALUES ('team-vods','team-vods',false,2147483648,
+  ARRAY['video/mp4','video/quicktime','video/webm','video/x-matroska','video/x-msvideo','video/mpeg','video/ogg'])
+ON CONFLICT (id) DO UPDATE SET public=false, file_size_limit=EXCLUDED.file_size_limit, allowed_mime_types=EXCLUDED.allowed_mime_types;
+
+CREATE POLICY "Team staff upload private VODs" ON storage.objects
+FOR INSERT TO authenticated WITH CHECK (
+  bucket_id='team-vods' AND (storage.foldername(name))[1]=public.my_team()::text AND public.is_staff()
+);
+CREATE POLICY "Team staff view private VOD objects" ON storage.objects
+FOR SELECT TO authenticated USING (
+  bucket_id='team-vods' AND (storage.foldername(name))[1]=public.my_team()::text AND public.is_staff()
+);
+CREATE POLICY "Team staff delete private VOD objects" ON storage.objects
+FOR DELETE TO authenticated USING (
+  bucket_id='team-vods' AND (storage.foldername(name))[1]=public.my_team()::text AND public.is_staff()
+);
