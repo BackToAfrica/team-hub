@@ -1293,37 +1293,46 @@ PAGES.reviews = async function (el) {
   };
 };
 function vodUploadModal() {
-  openModal('<div class="vod-upload-modal"><div class="eyebrow">NEW VIDEO REVIEW</div><h2>Add a VOD in seconds</h2><p class="muted small">Paste the share link. Add match details now or fill them in later.</p><form id="vodupload">' +
-    '<label class="f"><span>Video link *</span><input type="url" name="vod" required placeholder="https://www.youtube.com/watch?v=…"></label>' +
-    '<div class="vod-provider-hint">Paste a YouTube watch, Shorts, or live link. Team Hub will validate it, retrieve available video metadata, and create an analysis job for your team.</div>' +
-    '<div class="vod-form-grid"><label class="f"><span>Review title</span><input name="title" placeholder="e.g. vs Sentinels · Scrim 2"></label><label class="f"><span>Date played</span><input type="date" name="date" value="' + todayISO() + '"></label>' +
-    '<label class="f"><span>Opponent</span><input name="opponent" placeholder="Opponent team"></label><label class="f"><span>Map</span><input name="map" placeholder="Ascent, Haven…"></label>' +
-    '<label class="f"><span>Recording type</span><select name="type"><option>Scrim</option><option>Official match</option><option>Pro reference</option><option>Practice</option></select></label><label class="f"><span>POV player (optional)</span><input name="pov" placeholder="Player IGN"></label></div>' +
-    '<div class="vod-upload-note"><b>What happens next?</b><span>Team Hub checks the YouTube link, saves the VOD, and creates a trackable analysis job. Actual round and player-stat extraction starts once an authorized video asset and analysis provider are connected. A YouTube share link alone is not treated as a downloadable video.</span></div>' +
-    '<div class="row"><button class="btn" type="submit">Add video to library</button><button class="btn ghost" type="button" data-close>Cancel</button></div></form></div>', m => {
+  openModal('<div class="vod-upload-modal"><div class="eyebrow">AI MATCH IMPORT</div><h2>Upload a scrim VOD</h2><p class="muted small">Upload the actual video file and Team Hub will scan the recording for the match details. You can review everything before sharing it with players.</p><form id="vodupload" class="stack">' +
+    '<label class="f"><span>VOD file *</span><input type="file" name="video" accept="video/mp4,video/quicktime,video/webm,video/x-matroska,video/x-msvideo,.mp4,.mov,.webm,.mkv,.avi" required></label>' +
+    '<div class="vod-provider-hint">Supported formats: MP4, MOV, WebM, MKV, AVI · Maximum file size: 2 GB. The original recording is stored privately for your team.</div>' +
+    '<label class="f"><span>Our team name (helps identify our final score)</span><input name="our_team_name" placeholder="Enter your team name"></label>' +
+    '<div class="vod-form-grid"><label class="f"><span>Recording type</span><select name="type"><option>Scrim</option><option>Official match</option><option>Practice</option><option>Pro reference</option></select></label><label class="f"><span>POV player (optional)</span><input name="pov" placeholder="Player IGN"></label></div>' +
+    '<div class="vod-upload-note"><b>What AI will look for</b><span>Match title, opponent, date when visible, map, team names, final score, match result, duration, and a short match summary. Anything unclear stays blank for the coach to correct. AI video analysis uses your connected TwelveLabs account and may consume its video-analysis allowance.</span></div>' +
+    '<div class="row"><button class="btn" type="submit">Upload &amp; analyze VOD</button><button class="btn ghost" type="button" data-close>Cancel</button></div></form></div>', m => {
       $('#vodupload', m).onsubmit = async e => {
         e.preventDefault();
-        const form = e.target, url = form.vod.value.trim();
-        let parsed;
-        try { parsed = new URL(url); } catch (_) { toast('Enter a valid video URL'); return; }
-        if (!/^https?:$/.test(parsed.protocol)) { toast('Use an http or https video link'); return; }
-        const title = form.title.value.trim() || [form.opponent.value.trim(), form.type.value].filter(Boolean).join(' · ') || 'VOD review';
-        const submit = $('button[type="submit"]', form); submit.disabled = true; submit.textContent = 'Checking YouTube & creating job…';
+        const form = e.target, file = form.video.files && form.video.files[0];
+        if (!file) { toast('Choose a VOD file first'); return; }
+        if (file.size > 2147483648) { toast('VOD files must be 2 GB or smaller'); return; }
+        if (!file.type.startsWith('video/') && !/\.(mp4|mov|webm|mkv|avi)$/i.test(file.name)) { toast('Choose a supported video file'); return; }
+        if (!S.me || !S.me.team_id) { toast('Your account is not linked to a team'); return; }
+        const submit = $('button[type="submit"]', form);
+        submit.disabled = true;
         try {
+          submit.textContent = 'Uploading video…';
+          const cleanName = file.name.replace(/[^a-zA-Z0-9._-]+/g, '_').slice(-140) || 'match-vod.mp4';
+          const storagePath = String(S.me.team_id) + '/' + Date.now() + '-' + cleanName;
+          const { error: uploadError } = await sb.storage.from('team-vods').upload(storagePath, file, {
+            cacheControl: '3600', upsert: false, contentType: file.type || 'video/mp4'
+          });
+          if (uploadError) throw uploadError;
+          submit.textContent = 'Starting AI match analysis…';
           const { data, error } = await sb.functions.invoke('youtube-vod-ingest', { body: {
-            url, title, date:form.date.value || todayISO(), opponent:form.opponent.value.trim(),
-            map:form.map.value.trim(), type:form.type.value, pov:form.pov.value.trim()
+            action: 'ingest_upload', storage_path: storagePath, file_name: file.name,
+            file_size: file.size, type: form.type.value, pov: form.pov.value.trim(),
+            our_team_name: form.our_team_name.value.trim()
           }});
           if (error) throw error;
-          if (!data || !data.ok) throw new Error(data?.error || 'The VOD import could not be completed.');
+          if (!data || !data.ok) throw new Error(data?.error || 'The VOD analysis could not be started.');
           S.cache = {};
           closeModal();
-          toast('YouTube VOD imported · analysis job #' + data.job.id + ' awaiting video access');
+          toast('VOD uploaded · AI is extracting match details');
           location.hash = '#/reviews/' + data.review_id;
           render();
         } catch (err) {
-          submit.disabled = false; submit.textContent = 'Add video to library';
-          toast('Could not import VOD: ' + (err.message || 'Unknown error'));
+          submit.disabled = false; submit.textContent = 'Upload & analyze VOD';
+          toast('Could not upload/analyze VOD: ' + (err.message || 'Unknown error'));
         }
       };
     });
@@ -1335,18 +1344,23 @@ async function reviewDetail(el, r, work) {
     const { data: privateLink, error: privateLinkError } = await sb.rpc('get_review_private_link', { p_review_id: r.id });
     if (!privateLinkError) r.link = privateLink;
   }
+  let playbackUrl = null;
+  if (String(r.vod || '').startsWith('storage://team-vods/')) {
+    const { data: mediaData, error: mediaError } = await sb.functions.invoke('youtube-vod-ingest', { body: { action: 'get_media_url', review_id: r.id } });
+    if (!mediaError && mediaData?.ok) playbackUrl = mediaData.url;
+  }
   await loadTrackCtx().catch(() => null);
-  const vi = videoInfo(r.vod), items = workFor(r, work), individualItems = items.filter(w => !isTeamWide(w)), teamItems = items.filter(isTeamWide), start = vi ? (vi.t || tsToSec(r.starts_at)) : 0;
+  const vi = playbackUrl ? { kind: 'file', url: playbackUrl } : videoInfo(r.vod), items = workFor(r, work), individualItems = items.filter(w => !isTeamWide(w)), teamItems = items.filter(isTeamWide), start = vi ? (vi.t || tsToSec(r.starts_at)) : 0;
   const vodJob = isStaff() ? await db.list('vod_analysis_jobs', { eq: { review_id: r.id }, limit: 1 }).then(rows => rows[0] || null).catch(() => null) : null;
   const revStats = (can('team_stats') || can('my_stats') || isStaff()) ? await db.list('player_stats', { eq: { review_id: r.id }, limit: 50 }).catch(() => []) : [];
   const canEmbed = vi && (vi.kind === 'yt' || vi.kind === 'tw');
   el.innerHTML = '<div class="page-h"><div><a href="#/reviews" class="small">← All reviews</a><h1 style="margin-top:6px">' + esc(r.title || 'VOD review') + '</h1>' +
     '<div class="row small" style="gap:6px">' + (r.date ? '<span class="muted">' + fmtDate(r.date) + '</span>' : '') + (r.type ? '<span class="pill">' + esc(r.type) + '</span>' : '') + (r.map ? '<span class="pill">' + esc(r.map) + '</span>' : '') +
-    (r.pov ? '<span class="pill">POV: ' + esc(r.pov) + '</span>' : '') + (r.whose ? '<span class="pill ' + (isOurs(r) ? 'green' : '') + '">' + esc(r.whose) + '</span>' : '') + '</div></div>' +
+    (r.pov ? '<span class="pill">POV: ' + esc(r.pov) + '</span>' : '') + (r.score ? '<span class="pill green">Final score: ' + esc(r.score) + '</span>' : '') + (r.match_result ? '<span class="pill">' + esc(r.match_result) + '</span>' : '') + (r.whose ? '<span class="pill ' + (isOurs(r) ? 'green' : '') + '">' + esc(r.whose) + '</span>' : '') + '</div></div>' +
     '<div class="row">' + (vi ? '<a class="btn small ghost" href="' + esc(vi.url) + '" target="_blank" rel="noopener">Open on ' + (vi.kind === 'tw' ? 'Twitch' : vi.kind === 'yt' ? 'YouTube' : 'site') + '</a>' : '') +
     (isStaff() && r.link ? linkHtml(r.link, 'Full review (coach)').replace('<a ', '<a class="btn small ghost" ') : '') + (isStaff() ? '<button class="btn small ' + (r.published ? 'ghost' : '') + '" id="togglepublish">' + (r.published ? 'Unshare from players' : 'Share with players') + '</button><button class="btn small ghost" id="editrev">Edit</button>' : '') + (canEdit('reviews') ? '<button class="btn small ghost danger-t" id="delrev">Delete</button>' : '') + '</div></div>' +
-    (vodJob ? panel('Video analysis status', '<span class="pill">' + esc(vodJob.status.replace(/_/g, ' ')) + '</span>', '<div class="vod-job-progress"><div class="vod-job-track"><i style="width:' + Math.max(0, Math.min(100, Number(vodJob.progress) || 0)) + '%"></i></div><div class="row small" style="justify-content:space-between"><span>' + esc(String(vodJob.stage || 'Queued').replace(/_/g, ' ')) + '</span><b>' + Math.max(0, Math.min(100, Number(vodJob.progress) || 0)) + '%</b></div>' + (vodJob.status === 'awaiting_media' ? '<p class="small muted">The YouTube link is registered. Connect an authorized video-analysis asset to begin frame and round analysis.</p>' : '') + (vodJob.error_message ? '<p class="small" style="color:#ff858f">' + esc(vodJob.error_message) + '</p>' : '') + '</div>') : '') +
-    '<div class="review-grid"><div class="vcol"><div class="player">' + (canEmbed ? '<iframe id="vplayer" src="' + esc(embedSrc(vi, start)) + '" allow="autoplay; fullscreen; picture-in-picture" allowfullscreen></iframe>' : '<div class="noembed">' + (vi ? '<a class="btn" href="' + esc(vi.url) + '" target="_blank" rel="noopener">Watch the VOD</a>' : 'No video link on this review.') + '</div>') + '</div>' +
+    (vodJob ? panel('AI match analysis', '<span class="pill">' + esc(vodJob.status.replace(/_/g, ' ')) + '</span>', '<div class="vod-job-progress"><div class="vod-job-track"><i style="width:' + Math.max(0, Math.min(100, Number(vodJob.progress) || 0)) + '%"></i></div><div class="row small" style="justify-content:space-between"><span>' + esc(String(vodJob.stage || 'Queued').replace(/_/g, ' ')) + '</span><b>' + Math.max(0, Math.min(100, Number(vodJob.progress) || 0)) + '%</b></div>' + (vodJob.source === 'upload' && vodJob.status !== 'completed' && vodJob.status !== 'failed' ? '<button class="btn small ghost" id="refreshvodanalysis">Check analysis status</button>' : '') + (vodJob.status === 'completed' ? '<p class="small muted">Metadata extraction is complete. Please verify the title, date, map, opponent, and final score before sharing this review.</p>' : '') + (vodJob.status === 'awaiting_media' ? '<p class="small muted">The YouTube link is registered, but YouTube share links cannot be analyzed as raw video files. Upload the recording file to extract match details.</p>' : '') + (vodJob.error_message ? '<p class="small" style="color:#ff858f">' + esc(vodJob.error_message) + '</p>' : '') + '</div>') : '') +
+    '<div class="review-grid"><div class="vcol"><div class="player">' + (vi && vi.kind === 'file' ? '<video id="vodfile" controls playsinline preload="metadata" src="' + esc(vi.url) + '" style="width:100%;height:100%;max-height:72vh;background:#000"></video>' : canEmbed ? '<iframe id="vplayer" src="' + esc(embedSrc(vi, start)) + '" allow="autoplay; fullscreen; picture-in-picture" allowfullscreen></iframe>' : '<div class="noembed">' + (vi ? '<a class="btn" href="' + esc(vi.url) + '" target="_blank" rel="noopener">Watch the VOD</a>' : 'No video link on this review, or secure playback is unavailable.') + '</div>') + '</div>' +
       (start ? '<div class="small muted" style="margin-top:6px">Game starts at <button class="linkbtn" data-seek="' + start + '">' + fmtTs(start) + '</button></div>' : '') + '</div>' +
     '<div class="ncol">' +
       scrimStatsPanel(revStats, 'Player stats from this VOD') +
@@ -1375,7 +1389,7 @@ async function reviewDetail(el, r, work) {
   }
   wireWork(el, items, () => render());
   if (canEmbed) ytListen($('#vplayer'));
-  const seekTo = sec => { if (!canEmbed) { if (vi) window.open(vi.kind === 'yt' ? 'https://www.youtube.com/watch?v=' + vi.id + '&t=' + Math.round(sec) + 's' : vi.url, '_blank', 'noopener'); return; }
+  const seekTo = sec => { if (vi && vi.kind === 'file') { const player = $('#vodfile'); if (player) { player.currentTime = Math.max(0, Number(sec) || 0); player.play().catch(() => {}); player.scrollIntoView({ behavior: 'smooth', block: 'nearest' }); } return; } if (!canEmbed) { if (vi) window.open(vi.kind === 'yt' ? 'https://www.youtube.com/watch?v=' + vi.id + '&t=' + Math.round(sec) + 's' : vi.url, '_blank', 'noopener'); return; }
     const fr = $('#vplayer'); fr.src = embedSrc(vi, sec); ytListen(fr); fr.scrollIntoView({ behavior: 'smooth', block: 'nearest' }); };
   if (isOurs(r) || isStaff()) reviewRoundsPanel(el, r, vi, seekTo).catch(err => console.warn('rounds', err));
   if (isStaff()) clipsPanel(el, r, seekTo).catch(err => console.warn('clips', err));
@@ -1393,6 +1407,17 @@ async function reviewDetail(el, r, work) {
       li.appendChild(document.createTextNode(' ')); li.appendChild(b);
     });
   }
+  if ($('#refreshvodanalysis')) $('#refreshvodanalysis').onclick = async () => {
+    const btn = $('#refreshvodanalysis'); btn.disabled = true; btn.textContent = 'Checking…';
+    try {
+      const { data, error } = await sb.functions.invoke('youtube-vod-ingest', { body: { action: 'poll_upload_analysis', review_id: r.id } });
+      if (error) throw error;
+      if (data?.status === 'completed') toast('AI match details extracted — verify them before sharing');
+      else if (data?.status === 'failed') toast(data.error || 'AI analysis failed');
+      else toast('Analysis is still processing');
+      S.cache = {}; render();
+    } catch (err) { btn.disabled = false; btn.textContent = 'Check analysis status'; toast('Could not check analysis: ' + (err.message || 'Unknown error')); }
+  };
   if ($('#togglepublish')) $('#togglepublish').onclick = async () => {
     const next = !r.published;
     const btn = $('#togglepublish'); btn.disabled = true;
