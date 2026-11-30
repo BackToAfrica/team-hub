@@ -4803,6 +4803,144 @@ discordPanel = async function (box, after) {
   $('#dcdigest', l).onchange = async e => { const { error } = await sb.rpc('set_discord_digest', { p_on: e.target.checked }); toast(error ? error.message : 'Saved'); };
 };
 
+
+// =============================================================== ORGANIZATION OPERATIONS
+// Phase two UI: email-bound invitations, team assignments, and audit history.
+// These controls remain hidden until the additive operations migration is installed.
+const _orgFoundationPage = PAGES.organization;
+PAGES.organization = async function (el) {
+  await _orgFoundationPage(el);
+  if (!el.isConnected || S.route !== 'organization' || !S.organization || !S.organizationMembership) return;
+  const org = S.organization;
+  const canManageOrg = ['owner', 'org_admin'].includes(S.organizationMembership.role);
+  const [teamRes, assignRes, inviteRes, auditRes] = await Promise.all([
+    sb.from('teams').select('id,name').eq('organization_id', org.id).order('name'),
+    sb.from('organization_team_memberships').select('id,team_id,user_id,role,status,created_at').eq('organization_id', org.id).order('created_at'),
+    sb.from('organization_invitations').select('id,email,role,expires_at,accepted_at,revoked_at,created_at').eq('organization_id', org.id).order('created_at', { ascending: false }),
+    sb.from('organization_audit_events').select('id,actor_user_id,action,entity_type,entity_id,created_at').eq('organization_id', org.id).order('created_at', { ascending: false }).limit(25)
+  ]);
+  if (!el.isConnected || S.route !== 'organization') return;
+  const missingOps = [teamRes, assignRes, inviteRes, auditRes].some(r => r.error);
+  if (missingOps) {
+    const panel = document.createElement('section');
+    panel.className = 'card stack';
+    panel.style.marginTop = '14px';
+    panel.innerHTML = '<div class="eyebrow">ORGANIZATION OPERATIONS</div><h2>Invitations, teams &amp; audit history</h2><p class="muted">The operations migration has not been enabled in this environment yet. The organization foundation remains available; invitations and multi-team management will appear after the second migration is tested.</p>';
+    el.appendChild(panel);
+    return;
+  }
+  const teams = teamRes.data || [];
+  const assignments = assignRes.data || [];
+  const invitations = inviteRes.data || [];
+  const audit = auditRes.data || [];
+  const memberIds = Array.from(new Set(assignments.map(x => x.user_id).concat((await sb.from('organization_members').select('user_id').eq('organization_id', org.id)).data || [])));
+  const [profilesRes] = await Promise.all([
+    memberIds.length ? sb.from('profiles').select('id,display_name,ign,discord').in('id', memberIds) : Promise.resolve({ data: [] })
+  ]);
+  const names = new Map((profilesRes.data || []).map(p => [p.id, p.display_name || p.ign || p.discord || 'Member']));
+  const teamNameById = new Map(teams.map(t => [String(t.id), t.name]));
+  const memberOptions = Array.from(new Set(assignments.map(a => a.user_id))).map(id =>
+    '<option value="' + esc(id) + '">' + esc(names.get(id) || 'Organization member') + '</option>').join('');
+  const teamOptions = teams.map(t => '<option value="' + esc(t.id) + '">' + esc(t.name) + '</option>').join('');
+  const inviteRows = invitations.map(i => {
+    const state = i.accepted_at ? 'Accepted' : i.revoked_at ? 'Revoked' : new Date(i.expires_at) < new Date() ? 'Expired' : 'Pending';
+    return '<tr><td><b>' + esc(i.email) + '</b></td><td>' + esc(i.role.replace(/_/g, ' ')) + '</td><td><span class="pill ' + (state === 'Accepted' ? 'green' : state === 'Pending' ? 'yellow' : '') + '">' + state + '</span></td><td>' + fmtDate(i.expires_at) + '</td>' +
+      '<td>' + (canManageOrg && state === 'Pending' ? '<button class="linkbtn" data-org-revoke="' + esc(i.id) + '">Revoke</button>' : '—') + '</td></tr>';
+  }).join('');
+  const assignmentRows = assignments.map(a =>
+    '<tr><td>' + esc(names.get(a.user_id) || 'Organization member') + '</td><td>' + esc(teamNameById.get(String(a.team_id)) || 'Team') + '</td><td>' + esc(a.role.replace(/_/g, ' ')) + '</td><td>' + esc(a.status) + '</td>' +
+    '<td>' + (canManageOrg ? '<button class="linkbtn" data-org-unassign="' + esc(a.id) + '">Remove</button>' : '—') + '</td></tr>').join('');
+  const auditRows = audit.map(a =>
+    '<tr><td>' + fmtDate(a.created_at) + '</td><td><b>' + esc(a.action) + '</b></td><td>' + esc(a.entity_type.replace(/_/g, ' ')) + '</td><td class="small muted">' + esc(a.entity_id || '—') + '</td></tr>').join('');
+  const panel = document.createElement('div');
+  panel.className = 'stack';
+  panel.style.marginTop = '14px';
+  panel.innerHTML =
+    '<section class="card stack"><div class="row spread"><div><div class="eyebrow">ACCESS MANAGEMENT</div><h2>Organization invitations</h2></div><span class="pill">' + invitations.filter(i => !i.accepted_at && !i.revoked_at && new Date(i.expires_at) > new Date()).length + ' pending</span></div>' +
+    (canManageOrg ? '<form id="org-invite-form" class="row" style="gap:8px;flex-wrap:wrap"><input name="email" type="email" placeholder="player@example.com" required style="flex:1;min-width:190px"><select name="role"><option value="player">Player</option><option value="coach">Coach</option><option value="head_coach">Head coach</option><option value="analyst">Analyst</option><option value="general_manager">General manager</option><option value="guest">Guest</option><option value="org_admin">Organization admin</option></select><button class="btn" type="submit">Create invite link</button></form><p class="small muted">Links are bound to the invited email, expire in 7 days, and can only be accepted once. Copy and send the link yourself; automatic email delivery is not configured yet.</p>' : '<p class="muted">Only organization owners and admins can invite members.</p>') +
+    '<div class="tablewrap"><table><thead><tr><th>Email</th><th>Role</th><th>Status</th><th>Expires</th><th></th></tr></thead><tbody>' + (inviteRows || '<tr><td colspan="5" class="muted">No invitations yet.</td></tr>') + '</tbody></table></div></section>' +
+    '<section class="card stack"><div class="row spread"><div><div class="eyebrow">ROSTER STRUCTURE</div><h2>Multi-team assignments</h2></div><span class="pill">' + assignments.filter(a => a.status === 'active').length + ' active</span></div>' +
+    (canManageOrg ? '<form id="org-assignment-form" class="row" style="gap:8px;flex-wrap:wrap"><select name="user_id" required style="flex:1;min-width:170px"><option value="">Choose member</option>' + memberOptions + '</select><select name="team_id" required><option value="">Choose team</option>' + teamOptions + '</select><select name="role"><option value="player">Player</option><option value="head_coach">Head coach</option><option value="coach">Coach</option><option value="analyst">Analyst</option><option value="guest">Guest</option></select><button class="btn" type="submit">Assign to team</button></form>' : '') +
+    '<div class="tablewrap"><table><thead><tr><th>Member</th><th>Team</th><th>Role</th><th>Status</th><th></th></tr></thead><tbody>' + (assignmentRows || '<tr><td colspan="5" class="muted">No team assignments yet.</td></tr>') + '</tbody></table></div>' +
+    '<p class="small muted">These organization assignments do not change legacy team data or the currently active team in existing app pages.</p></section>' +
+    '<section class="card stack"><div class="row spread"><div><div class="eyebrow">ACCOUNTABILITY</div><h2>Organization activity</h2></div><span class="small muted">Latest 25 events</span></div>' +
+    '<div class="tablewrap"><table><thead><tr><th>When</th><th>Action</th><th>Record</th><th>Reference</th></tr></thead><tbody>' + (auditRows || '<tr><td colspan="4" class="muted">No activity recorded yet.</td></tr>') + '</tbody></table></div></section>';
+  el.appendChild(panel);
+
+  const inviteForm = $('#org-invite-form', panel);
+  if (inviteForm) inviteForm.onsubmit = async event => {
+    event.preventDefault();
+    const email = inviteForm.elements.email.value.trim().toLowerCase();
+    if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) { toast('Enter a valid email address.'); return; }
+    try {
+      const bytes = new Uint8Array(32); crypto.getRandomValues(bytes);
+      const token = Array.from(bytes).map(b => b.toString(16).padStart(2, '0')).join('');
+      const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(token));
+      const tokenHash = Array.from(new Uint8Array(digest)).map(b => b.toString(16).padStart(2, '0')).join('');
+      const { data, error } = await sb.from('organization_invitations').insert([{
+        organization_id: org.id, email, role: inviteForm.elements.role.value,
+        token_hash: tokenHash, invited_by: S.me.id,
+        expires_at: new Date(Date.now() + 7 * 86400000).toISOString()
+      }]).select('id').single();
+      if (error) throw error;
+      const link = location.origin + location.pathname + '#/orginvite/' + token;
+      await navigator.clipboard.writeText(link);
+      toast('Invite link created and copied. Send it to ' + email + '.');
+      inviteForm.reset();
+      PAGES.organization(el);
+    } catch (err) {
+      toast('Could not create/copy invite: ' + (err && err.message ? err.message : String(err)));
+    }
+  };
+  const assignmentForm = $('#org-assignment-form', panel);
+  if (assignmentForm) assignmentForm.onsubmit = async event => {
+    event.preventDefault();
+    const userId = assignmentForm.elements.user_id.value;
+    const teamId = assignmentForm.elements.team_id.value;
+    if (!userId || !teamId) { toast('Choose a member and team.'); return; }
+    const { error } = await sb.from('organization_team_memberships').upsert([{
+      organization_id: org.id, team_id: Number(teamId), user_id: userId,
+      role: assignmentForm.elements.role.value, status: 'active', assigned_by: S.me.id
+    }], { onConflict: 'team_id,user_id' });
+    if (error) { toast('Assignment failed: ' + error.message); return; }
+    toast('Team assignment saved.');
+    PAGES.organization(el);
+  };
+  $('[data-org-revoke]', panel).forEach(button => button.onclick = async () => {
+    if (!confirm('Revoke this invitation?')) return;
+    const { error } = await sb.from('organization_invitations').update({ revoked_at: new Date().toISOString() }).eq('id', button.dataset.orgRevoke);
+    toast(error ? 'Could not revoke: ' + error.message : 'Invitation revoked.');
+    if (!error) PAGES.organization(el);
+  });
+  $('[data-org-unassign]', panel).forEach(button => button.onclick = async () => {
+    if (!confirm('Remove this team assignment?')) return;
+    const { error } = await sb.from('organization_team_memberships').delete().eq('id', Number(button.dataset.orgUnassign));
+    toast(error ? 'Could not remove assignment: ' + error.message : 'Team assignment removed.');
+    if (!error) PAGES.organization(el);
+  });
+};
+
+PAGES.orginvite = async function (el) {
+  const token = decodeURIComponent(location.hash.split('/')[1] || '');
+  if (!S.session || !S.me) {
+    el.innerHTML = '<section class="card stack"><div class="eyebrow">TEAM HUB INVITATION</div><h1>Sign in to accept</h1><p class="muted">Sign in with the email address this invitation was sent to, then reopen the invite link.</p><a class="btn" href="#/home">Go to sign in</a></section>';
+    return;
+  }
+  if (!/^[a-f0-9]{64}$/.test(token)) {
+    el.innerHTML = '<section class="card stack"><h1>Invalid invitation</h1><p class="muted">This invitation link is malformed. Ask the organization admin for a new link.</p></section>';
+    return;
+  }
+  el.innerHTML = '<section class="card stack"><div class="eyebrow">TEAM HUB INVITATION</div><h1>Accepting invitation…</h1><p class="muted">Checking the invited email and invitation status.</p></section>';
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(token));
+  const tokenHash = Array.from(new Uint8Array(digest)).map(b => b.toString(16).padStart(2, '0')).join('');
+  const { data, error } = await sb.rpc('accept_organization_invitation', { p_token_hash: tokenHash });
+  if (error) {
+    el.innerHTML = '<section class="card stack"><h1>Could not accept invitation</h1><p class="muted">' + esc(error.message) + '</p><p class="small muted">Check that you are signed in with the invited email address, and ask an admin for a fresh link if it expired or was already used.</p></section>';
+    return;
+  }
+  el.innerHTML = '<section class="card stack"><div class="eyebrow">INVITATION ACCEPTED</div><h1>You are now part of the organization.</h1><p class="muted">Your organization membership and invited team assignments have been activated. The existing team workspace remains on its current team until full team-context switching is enabled.</p><a class="btn" href="#/organization">Open organization workspace</a></section>';
+};
+
 // expose pure helpers for tests
 window.__TEAMHUB__ = { goalValue: goalValue, tryAvg: tryAvg, compStats: compStats, lineChart: lineChart, teamAnalytics: teamAnalytics, playerAnalytics: playerAnalytics, buildInsights: buildInsights, makePracticePlan: makePracticePlan, metricValue: metricValue, md: md, planImport: planImport, mergeWork: mergeWork, coerce: coerce, compAnalysis: compAnalysis, calcStreak: calcStreak, parseCSV: parseCSV, TABLES: TABLES, normName: normName };
 
