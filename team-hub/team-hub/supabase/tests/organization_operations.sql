@@ -56,6 +56,19 @@ begin
   end if;
 
   if not exists (
+    select 1 from pg_trigger
+    where tgrelid = 'public.profiles'::regclass
+      and tgname = 'profiles_sync_organization_team_assignment'
+      and not tgisinternal
+  ) then
+    raise exception 'Legacy profile-to-team assignment synchronization trigger is missing.';
+  end if;
+
+  if not has_sequence_privilege('authenticated', 'public.organization_team_memberships_id_seq', 'usage') then
+    raise exception 'Authenticated organization admins need the team assignment sequence grant.';
+  end if;
+
+  if not exists (
     select 1 from pg_indexes
     where schemaname = 'public'
       and indexname = 'org_team_memberships_user_idx'
