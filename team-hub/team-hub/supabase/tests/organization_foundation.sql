@@ -69,6 +69,31 @@ begin
     raise exception 'Authenticated organization members need SELECT grants (RLS still scopes rows).';
   end if;
 
+  if has_table_privilege('authenticated', 'public.organization_members', 'insert')
+     or has_table_privilege('authenticated', 'public.organization_members', 'update')
+     or has_table_privilege('authenticated', 'public.organization_members', 'delete') then
+    raise exception 'Authenticated clients must not directly create, change, or remove organization memberships.';
+  end if;
+
+  if has_table_privilege('anon', 'public.organizations', 'insert')
+     or has_table_privilege('anon', 'public.organizations', 'update')
+     or has_table_privilege('anon', 'public.organizations', 'delete')
+     or has_table_privilege('anon', 'public.organization_members', 'insert')
+     or has_table_privilege('anon', 'public.organization_members', 'update')
+     or has_table_privilege('anon', 'public.organization_members', 'delete') then
+    raise exception 'Anonymous clients must not write organization data.';
+  end if;
+
+  if has_function_privilege('anon', 'public.is_organization_member(uuid)', 'execute')
+     or has_function_privilege('anon', 'public.has_organization_role(uuid, text[])', 'execute') then
+    raise exception 'Anonymous clients must not execute organization membership helpers.';
+  end if;
+
+  if not has_function_privilege('authenticated', 'public.is_organization_member(uuid)', 'execute')
+     or not has_function_privilege('authenticated', 'public.has_organization_role(uuid, text[])', 'execute') then
+    raise exception 'Authenticated clients need organization membership helper execution for RLS checks.';
+  end if;
+
   raise notice 'Organization foundation checks passed. Teams: %, active/suspended membership rows: %.',
     (select count(*) from public.teams),
     (select count(*) from public.organization_members);
