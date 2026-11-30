@@ -350,8 +350,16 @@ CREATE TABLE public.reviews (
   team_id bigint DEFAULT my_team(),
   starts_at text,
   pov text,
-  whose text
+  whose text,
+  published boolean DEFAULT false NOT NULL
 );
+
+CREATE VIEW public.player_reviews
+WITH (security_invoker = true)
+AS
+SELECT id, created_at, date, title, opponent, type, map, vod,
+       starts_at, pov, whose, summary, body, team_id, published
+FROM public.reviews;
 
 CREATE TABLE public.roster (
   id bigserial NOT NULL,
@@ -1168,7 +1176,7 @@ CREATE POLICY profiles_select ON public.profiles AS PERMISSIVE FOR SELECT TO pub
 CREATE POLICY rank_history_read ON public.rank_history AS PERMISSIVE FOR SELECT TO public USING (((team_id = my_team()) AND is_member()));
 CREATE POLICY reviews_coach ON public.reviews AS PERMISSIVE FOR ALL TO public USING (((team_id = my_team()) AND is_coach())) WITH CHECK (((team_id = my_team()) AND is_coach()));
 CREATE POLICY reviews_other_coaches ON public.reviews AS PERMISSIVE FOR SELECT TO public USING ((is_staff() AND (team_id IS NOT NULL)));
-CREATE POLICY reviews_read ON public.reviews AS PERMISSIVE FOR SELECT TO public USING (((team_id = my_team()) AND can_see('reviews'::text)));
+CREATE POLICY reviews_player_read ON public.reviews AS PERMISSIVE FOR SELECT TO authenticated USING (((team_id = (SELECT my_team())) AND (SELECT is_member()) AND published AND (SELECT can_see('reviews'::text))));
 CREATE POLICY reviews_staff ON public.reviews AS PERMISSIVE FOR ALL TO public USING (((team_id = my_team()) AND is_staff())) WITH CHECK (((team_id = my_team()) AND is_staff()));
 CREATE POLICY roster_coach ON public.roster AS PERMISSIVE FOR ALL TO public USING (((team_id = my_team()) AND is_coach())) WITH CHECK (((team_id = my_team()) AND is_coach()));
 CREATE POLICY roster_read ON public.roster AS PERMISSIVE FOR SELECT TO public USING ((team_id = my_team()));
@@ -1196,6 +1204,7 @@ CREATE POLICY work_on_staff ON public.work_on AS PERMISSIVE FOR ALL TO public US
 
 -- Data API privileges. RLS policies below enforce row-level access.
 GRANT ALL PRIVILEGES ON ALL TABLES IN SCHEMA public TO authenticated, service_role;
+GRANT SELECT ON public.player_reviews TO authenticated;
 REVOKE ALL PRIVILEGES ON TABLE public.profiles FROM anon, authenticated;
 GRANT SELECT ON TABLE public.profiles TO authenticated;
 GRANT UPDATE (display_name, ign, role, is_igl, is_trial, visibility, discord, discord_id, avatar_url, riot_id, rank, rank_rr, peak_rank, rank_updated, is_coach, staff_role, approved) ON TABLE public.profiles TO authenticated;
