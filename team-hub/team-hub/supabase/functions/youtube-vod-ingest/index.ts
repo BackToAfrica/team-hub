@@ -99,7 +99,7 @@ const metadataSchema = {
       required: ["title", "date", "map", "score", "opponent"]
     }
   },
-  required: ["title", "date", "opponent", "map", "team_a_name", "team_b_name", "team_a_score", "team_b_score", "our_score", "opponent_score", "score", "match_result", "duration_seconds", "summary", "confidence"]
+  required: ["title", "date", "opponent", "map", "team_a_name", "team_b_name", "team_a_score", "team_b_score", "our_score", "opponent_score", "score", "match_result", "duration_seconds", "summary", "player_performance", "round_timeline", "opening_duels", "clutches", "utility_events", "coaching_points", "analysis_limitations", "confidence"]
 };
 Deno.serve(async (req: Request) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: cors });
