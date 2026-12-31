@@ -457,6 +457,7 @@ const NAV = [
   { r: 'scouting', label: 'Scouting', sec: 'scouting', i: 'eye', g: 'Match prep' },
   { r: 'comps', label: 'Comp Checker', sec: 'comp_checker', i: 'shield', g: 'Match prep' },
   { r: 'reviews', label: 'VOD reviews', sec: 'reviews', i: 'play', g: 'Match prep' },
+  { r: 'replays', label: 'Match replays', sec: null, i: 'play', g: 'Match prep' },
   { r: 'clips', label: 'Clip library', sec: null, i: 'play', g: 'Match prep' },
   { r: 'patches', label: 'Patch notes', sec: 'patch_notes', i: 'doc', g: 'Match prep' },
   { r: 'games', label: 'My games', sec: null, i: 'chart', g: 'Development' },
@@ -472,7 +473,7 @@ const HUBS = [
   { label: 'Home', i: 'home', g: 'Overview', pages: ['home'] },
   { label: 'Team', i: 'users', g: 'Team', pages: ['team'] },
   { label: 'Schedule', i: 'cal', g: 'Team', pages: ['schedule', 'attendance'] },
-  { label: 'VOD review', i: 'play', g: 'Get better', pages: ['reviews', 'clips', 'comms'] },
+  { label: 'VOD review', i: 'play', g: 'Get better', pages: ['reviews', 'replays', 'clips', 'comms'] },
   { label: 'Improve', i: 'target', g: 'Get better', pages: ['workon', 'practice', 'paths'] },
   { label: 'Agents', i: 'shield', g: 'Get better', pages: ['agents'] },
   { label: 'My stats', i: 'chart', g: 'Get better', pages: ['stats', 'games'] },
@@ -482,7 +483,7 @@ const HUBS = [
   { label: 'Opponents', i: 'eye', g: 'Prepare', pages: ['prep', 'plans', 'scouting', 'veto', 'comps', 'live'] },
   { label: 'Maps & analytics', i: 'map', g: 'Prepare', pages: ['maps', 'analytics', 'killmap'] }
 ];
-const HUB_TAB = { reviews: 'VODs', clips: 'Clips', comms: 'Comms', workon: 'Work on', practice: 'Practice plan', paths: 'Skills', stats: 'Stats', games: 'My Riot games',
+const HUB_TAB = { reviews: 'VODs', replays: 'Match replays', clips: 'Clips', comms: 'Comms', workon: 'Work on', practice: 'Practice plan', paths: 'Skills', stats: 'Stats', games: 'My Riot games',
   checkin: 'Check-ins', streaks: 'Streaks', goals: 'Season goals', aim: 'Aim', playbook: 'Plays & comms', strats: 'Strat board', lineups: 'Lineups',
   prep: 'Overview', plans: 'Game plans', scouting: 'Scouting', veto: 'Veto', comps: 'Comps', live: 'Live match', maps: 'Map pool', analytics: 'Scrim analytics', killmap: 'Kill maps',
   schedule: 'Availability', attendance: 'Attendance' };
@@ -5204,8 +5205,490 @@ PAGES.paths = async function (el) {
   $$('[data-agver]', box).forEach(b => b.onclick = async () => { const x = rows.find(y => y.id === Number(b.dataset.agver)); const { error } = await sb.from('skill_progress').update({ verified: !x.verified, verified_by: S.me.id }).eq('id', x.id); toast(error ? error.message : 'Saved'); render(); });
 };
 
+// =============================================================== MATCH REPLAYS (.vrf → 2D round viewer + deep stats)
+// A VALORANT replay file (.vrf) can only be played inside the game. Its name and header carry the match ID, so the app reads
+// that ID, the riot-sync function pulls the match from Riot and stores every kill with all ten positions and view directions,
+// plants, defuses, damage, economy and ability casts. The file itself is never uploaded.
+const RP_TRADE_MS = 3000;
+const RP_AWAY = 70 * Math.PI / 180; // a victim facing more than 70° away from their killer wasn't checking that angle
+const MATCH_ID_RE = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i;
+async function vrfMatchId(file) {
+  const fromName = String(file.name || '').match(MATCH_ID_RE);
+  if (fromName) return fromName[0].toLowerCase(); // replays are saved as <match id>.vrf
+  const buf = new Uint8Array(await file.slice(0, 8192).arrayBuffer());
+  let s = ''; for (let i = 0; i < buf.length; i++) if (buf[i]) s += String.fromCharCode(buf[i]); // the ID is stored as UTF-16 text
+  const m = s.match(MATCH_ID_RE);
+  return m ? m[0].toLowerCase() : null;
+}
+const fmtMs = ms => { const s = Math.max(0, Math.round((ms || 0) / 1000)); return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); };
+const angDiff = (a, b) => { let d = Math.abs(a - b) % (2 * Math.PI); return d > Math.PI ? 2 * Math.PI - d : d; };
+const median = a => { if (!a.length) return Infinity; const s = a.slice().sort((x, y) => x - y); return s[Math.floor(s.length / 2)]; };
+function rpRegionFn(cal) {
+  const cs = ((cal && cal.callouts) || []).filter(c => c.location);
+  if (!cs.length) return () => null;
+  return (x, y) => {
+    if (x == null || y == null) return null;
+    let best = null, bd = Infinity;
+    cs.forEach(c => { const d = (c.location.x - x) ** 2 + (c.location.y - y) ** 2; if (d < bd) { bd = d; best = c; } });
+    const sup = best.superRegionName || '', reg = best.regionName || '';
+    return /side$/i.test(sup) ? (/attacker/i.test(sup) ? 'Attacker ' : 'Defender ') + reg : (sup === reg ? sup : sup + ' ' + reg).trim();
+  };
+}
+const BUY = v => v < 5000 ? 'Eco' : v < 18000 ? 'Half buy' : 'Full buy';
+// Everything the stats tabs and the viewer need, worked out once per replay.
+function rpAnalyze(D, ourIn, cal) {
+  const P = new Map((D.players || []).map(p => [p.id, p]));
+  const teams = Array.from(new Set((D.players || []).map(p => p.t))).sort();
+  const our = teams.find(t => ourIn && t.toLowerCase() === String(ourIn).toLowerCase()) || null;
+  const other = t => teams.find(x => x !== t) || t;
+  const tOf = id => (P.get(id) || {}).t;
+  const rounds = D.rounds || [];
+  const R = rounds.length;
+  const KR = rounds.map(() => []);
+  (D.kills || []).forEach(k => { if (KR[k.r]) KR[k.r].push(k); });
+  KR.forEach(l => l.sort((a, b) => a.t - b.t));
+  // which team attacked first: whoever planted, counted by half
+  const firstHalf = i => i < 12 || (i >= 24 && (i - 24) % 2 === 0);
+  const votes = {};
+  rounds.forEach((r, i) => { const t = r.pl && r.pl.by && tOf(r.pl.by); if (!t) return; const s = firstHalf(i) ? t : other(t); votes[s] = (votes[s] || 0) + 1; });
+  const atkStart = Object.keys(votes).sort((a, b) => votes[b] - votes[a])[0] || teams.find(t => /red/i.test(t)) || teams[0];
+  const atkIn = i => firstHalf(i) ? atkStart : other(atkStart);
+  // facing: find how view_radians maps onto the map by checking which reading points killers at their victims
+  const posIn = (k, id) => { const e = (k.pl || []).find(p => p[0] === id); return e ? e : null; };
+  const conv = [r => r, r => -r, r => r + Math.PI / 2, r => -r + Math.PI / 2, r => r - Math.PI / 2, r => -r - Math.PI / 2, r => Math.PI - r, r => r + Math.PI];
+  const samples = [];
+  (D.kills || []).forEach(k => { const a = posIn(k, k.k), v = k.vl || (posIn(k, k.v) || []).slice(1, 3); if (a && v && v.length === 2 && a[3] != null) samples.push([a[3], Math.atan2(v[1] - a[2], v[0] - a[1])]); });
+  let face = null, faceErr = null;
+  if (samples.length >= 5) { const errs = conv.map(f => median(samples.map(([r, w]) => angDiff(f(r), w)))); const bi = errs.indexOf(Math.min(...errs)); if (errs[bi] < 0.6) { face = conv[bi]; faceErr = errs[bi]; } }
+  const region = rpRegionFn(cal);
+  // per player
+  const st = new Map();
+  (D.players || []).forEach(p => st.set(p.id, { p, k: 0, d: 0, a: 0, fk: 0, fd: 0, tr: 0, trd: 0, mk: [0, 0, 0, 0, 0, 0], clw: 0, cla: 0, kast: 0, hs: 0, bs: 0, ls: 0, dmg: 0, s: 0, pl: 0, df: 0, ab: [0, 0, 0, 0], away: 0, awayK: 0, faced: 0 }));
+  const S = id => st.get(id) || { k: 0, d: 0, a: 0, fk: 0, fd: 0, tr: 0, trd: 0, mk: [0, 0, 0, 0, 0, 0], clw: 0, cla: 0, kast: 0, hs: 0, bs: 0, ls: 0, dmg: 0, s: 0, pl: 0, df: 0, ab: [0, 0, 0, 0], away: 0, awayK: 0, faced: 0 };
+  const duels = [];
+  const info = rounds.map((r, i) => {
+    const ks = KR[i];
+    const atk = atkIn(i);
+    const alive = {}; teams.forEach(t => alive[t] = new Set((D.players || []).filter(p => p.t === t).map(p => p.id)));
+    const kills = {}, assists = {}, traded = {}, survived = new Set((D.players || []).map(p => p.id));
+    let clutch = null;
+    ks.forEach((k, j) => {
+      const kt = tOf(k.k), vt = tOf(k.v);
+      const teamKill = kt && kt === vt;
+      // trades: k.k avenged a teammate that k.v killed in the last 3 s
+      k._trade = !teamKill && ks.slice(0, j).some(x => x.k === k.v && tOf(x.v) === kt && k.t - x.t <= RP_TRADE_MS);
+      if (k._trade) ks.slice(0, j).forEach(x => { if (x.k === k.v && tOf(x.v) === kt && k.t - x.t <= RP_TRADE_MS) traded[x.v] = true; });
+      k._fb = j === 0;
+      if (!teamKill) { kills[k.k] = (kills[k.k] || 0) + 1; S(k.k).k++; if (k._trade) S(k.k).tr++; }
+      S(k.v).d++;
+      (k.as || []).forEach(a => { assists[a] = 1; S(a).a++; });
+      if (j === 0) { S(k.k).fk++; S(k.v).fd++; }
+      survived.delete(k.v);
+      if (alive[vt]) alive[vt].delete(k.v);
+      if (!clutch && vt && alive[vt] && alive[vt].size === 1 && alive[other(vt)] && alive[other(vt)].size >= 1) {
+        const who = Array.from(alive[vt])[0]; clutch = { id: who, team: vt, vs: alive[other(vt)].size, t: k.t };
+      }
+      // the duel, seen from both sides
+      const kp = posIn(k, k.k);
+      let vp = k.vl ? [k.v, k.vl[0], k.vl[1], (posIn(k, k.v) || [])[3]] : posIn(k, k.v);
+      // Riot doesn't send the victim's view at the moment of death: use their last known one from the previous 2.5 s
+      if (vp && vp[3] == null) { for (let q = j - 1; q >= 0; q--) { if (k.t - ks[q].t > 2500) break; const e = posIn(ks[q], k.v); if (e && e[3] != null) { vp = [vp[0], vp[1], vp[2], e[3]]; break; } } }
+      let vAway = null;
+      if (face && kp && vp && vp[3] != null) vAway = angDiff(face(vp[3]), Math.atan2(kp[2] - vp[2], kp[1] - vp[1])) > RP_AWAY;
+      if (vAway != null && !teamKill) { S(k.v).faced++; if (vAway) { S(k.v).away++; S(k.k).awayK++; } }
+      if (!teamKill) duels.push({ r: i, t: k.t, k: k.k, v: k.v, kt, vt, katk: kt === atk, fb: j === 0, trade: k._trade, w: k.w,
+        kp: kp ? [kp[1], kp[2]] : null, vp: vp ? [vp[1], vp[2]] : null, dist: kp && vp ? Math.hypot(kp[1] - vp[1], kp[2] - vp[2]) : null,
+        kreg: kp ? region(kp[1], kp[2]) : null, vreg: vp ? region(vp[1], vp[2]) : null, vAway });
+    });
+    Object.keys(traded).forEach(id => S(id).trd++);
+    Object.entries(kills).forEach(([id, n]) => { S(id).mk[Math.min(5, n)]++; });
+    (D.players || []).forEach(p => { if (kills[p.id] || assists[p.id] || survived.has(p.id) || traded[p.id]) S(p.id).kast++; });
+    if (clutch) { S(clutch.id).cla++; clutch.won = r.w === clutch.team; if (clutch.won) S(clutch.id).clw++; }
+    const buy = {}; teams.forEach(t => buy[t] = 0);
+    (r.ps || []).forEach(ps => { const x = S(ps.id); x.hs += ps.hs || 0; x.bs += ps.bs || 0; x.ls += ps.ls || 0; x.s += ps.s || 0;
+      (ps.dmg || []).forEach(d => { if (tOf(d[0]) !== tOf(ps.id)) x.dmg += d[1] || 0; });
+      (ps.ab || []).forEach((n, ix) => { x.ab[ix] += n || 0; });
+      const t = tOf(ps.id); if (t) buy[t] += ps.lv || 0; });
+    if (r.pl && r.pl.by) S(r.pl.by).pl++;
+    if (r.df && r.df.by) S(r.df.by).df++;
+    const fb = ks.find(k => tOf(k.k) !== tOf(k.v)) || null;
+    return { i, atk, w: r.w, end: r.e, fb, fbTeam: fb ? tOf(fb.k) : null, plant: r.pl, defuse: r.df, clutch, buy,
+      buyType: Object.fromEntries(teams.map(t => [t, i === 0 || i === 12 ? 'Pistol' : BUY(buy[t])])),
+      kills: Object.fromEntries(teams.map(t => [t, ks.filter(k => tOf(k.k) === t && tOf(k.v) !== t).length])),
+      top: Object.entries(kills).sort((a, b) => b[1] - a[1])[0] || null };
+  });
+  // shot and score totals fall back to whole-match numbers when per-round stats are missing
+  st.forEach(x => { if (!x.ab.some(Boolean) && Array.isArray(x.p.ab)) x.ab = x.p.ab.slice(); if (!x.hs && !x.bs && !x.ls) { x.hs = x.p.hs || 0; x.bs = x.p.bs || 0; x.ls = x.p.ls || 0; } if (!x.s) x.s = x.p.s || 0; if (!x.dmg) x.dmg = x.p.dd || 0; });
+  return { D, P, teams, our, them: our ? other(our) : null, other, tOf, R, KR, info, st, duels, atkIn, face, faceErr, region, hasRegions: !!(cal && cal.callouts && cal.callouts.length) };
+}
+const rpName = (A, id) => { const p = A.P.get(id); return p ? p.n : '?'; };
+const rpAgentImg = (p, sz) => p && p.ai ? '<img class="rp-ag" src="https://media.valorant-api.com/agents/' + esc(p.ai) + '/displayicon.png" alt="" width="' + (sz || 22) + '" height="' + (sz || 22) + '" loading="lazy" onerror="this.style.visibility=\'hidden\'">' : '';
+const rpTeamLabel = (A, t) => A.our ? (t === A.our ? 'Us' : 'Them') : t;
+const rpTeamCls = (A, t) => A.our ? (t === A.our ? 'us' : 'them') : (/red/i.test(t) ? 'them' : 'blue');
+// coach-style takeaways from the numbers
+function rpInsights(A) {
+  const out = [];
+  const T = A.our || A.teams[0];
+  const mine = Array.from(A.st.values()).filter(x => x.p.t === T);
+  const byReg = (id, won) => { const c = {}; A.duels.forEach(d => { const me = won ? d.k : d.v; if (me !== id || !d.fb) return; const reg = won ? d.kreg : d.vreg; if (reg) c[reg] = (c[reg] || 0) + 1; }); return Object.entries(c).sort((a, b) => b[1] - a[1])[0]; };
+  const untr = [], away = [];
+  mine.forEach(x => {
+    const n = esc(x.p.n);
+    if (x.fd >= 3 && x.fd > x.fk) { const w = byReg(x.p.id, false); out.push(['bad', n + ' died first in ' + x.fd + ' rounds and got ' + x.fk + ' first kills.' + (w && w[1] >= 2 ? ' ' + w[1] + ' of those first deaths were at ' + esc(w[0]) + '.' : '')]); }
+    else if (x.fk >= 3 && x.fk > x.fd) { const w = byReg(x.p.id, true); out.push(['good', n + ' won the opening duel ' + x.fk + '–' + x.fd + '.' + (w && w[1] >= 2 ? ' Most from ' + esc(w[0]) + ' (' + w[1] + ').' : '')]); }
+    const un = x.d - x.trd;
+    if (x.d >= 6 && un / x.d >= 0.75) untr.push([un / x.d, 'bad', n + ': ' + un + ' of ' + x.d + ' deaths weren\'t traded. Fighting too far from the team, or the team isn\'t close enough to swing.']);
+    if (x.away >= 3 && x.faced && x.away / x.faced >= 0.3) away.push([x.away / x.faced, 'bad', n + ' was facing away from their killer in ' + x.away + ' of ' + x.faced + ' deaths: killed from an angle they weren\'t checking.']);
+    if (x.cla >= 2 || x.clw >= 1) out.push([x.clw ? 'good' : 'note', n + ' won ' + x.clw + ' of ' + x.cla + ' clutch' + (x.cla === 1 ? '' : 'es') + '.']);
+    if (x.mk[4] + x.mk[5] > 0) out.push(['good', n + ' had ' + (x.mk[5] ? x.mk[5] + ' ace' + (x.mk[5] > 1 ? 's' : '') : '') + (x.mk[5] && x.mk[4] ? ' and ' : '') + (x.mk[4] ? x.mk[4] + ' four-kill round' + (x.mk[4] > 1 ? 's' : '') : '') + '.']);
+  });
+  // only the two clearest cases of each, so the list stays readable
+  [untr, away].forEach(l => l.sort((p, q) => q[0] - p[0]).slice(0, 2).forEach(x => out.push([x[1], x[2]])));
+  // angles: where each of our players wins and loses fights
+  if (A.hasRegions) mine.forEach(x => {
+    const c = {}; A.duels.forEach(d => { const won = d.k === x.p.id, lost = d.v === x.p.id; if (!won && !lost) return; const reg = won ? d.kreg : d.vreg; if (!reg) return; const o = c[reg] = c[reg] || { w: 0, l: 0 }; won ? o.w++ : o.l++; });
+    const list = Object.entries(c).filter(([, o]) => o.w + o.l >= 3);
+    const worst = list.filter(([, o]) => o.w / (o.w + o.l) <= 0.34).sort((a, b) => b[1].l - a[1].l)[0];
+    const best = list.filter(([, o]) => o.w / (o.w + o.l) >= 0.67).sort((a, b) => b[1].w - a[1].w)[0];
+    if (worst) out.push(['bad', esc(x.p.n) + ' is ' + worst[1].w + '–' + worst[1].l + ' in duels at ' + esc(worst[0]) + '. Change how that spot is played (util first, off-angle, or with a teammate).']);
+    if (best) out.push(['good', esc(x.p.n) + ' is ' + best[1].w + '–' + best[1].l + ' in duels at ' + esc(best[0]) + '. Keep putting them there.']);
+  });
+  const fbW = A.info.filter(r => r.fbTeam === T), fbL = A.info.filter(r => r.fbTeam && r.fbTeam !== T);
+  if (fbW.length + fbL.length) out.push([fbW.length >= fbL.length ? 'good' : 'bad', 'Opening duels ' + fbW.length + '–' + fbL.length + '. After our first blood we won ' + fbW.filter(r => r.w === T).length + ' of ' + fbW.length + '; after theirs we won ' + fbL.filter(r => r.w === T).length + ' of ' + fbL.length + '.']);
+  const pp = A.info.filter(r => r.plant && r.plant.by && A.tOf(r.plant.by) === T), rt = A.info.filter(r => r.plant && r.plant.by && A.tOf(r.plant.by) !== T);
+  if (pp.length) out.push([pp.filter(r => r.w === T).length / pp.length >= 0.6 ? 'good' : 'bad', 'Post-plants: won ' + pp.filter(r => r.w === T).length + ' of ' + pp.length + ' rounds after planting.']);
+  if (rt.length) out.push(['note', 'Retakes: won ' + rt.filter(r => r.w === T).length + ' of ' + rt.length + ' rounds where they planted.']);
+  const lostBuy = A.info.filter(r => r.i !== 0 && r.i !== 12 && r.w && r.w !== T && r.buy[T] - r.buy[A.other(T)] >= 6000);
+  if (lostBuy.length) out.push(['bad', 'Lost ' + lostBuy.length + ' round' + (lostBuy.length > 1 ? 's' : '') + ' with the better buy (' + lostBuy.map(r => 'R' + (r.i + 1)).join(', ') + ').']);
+  const tradedPct = mine.reduce((s, x) => s + x.trd, 0) / Math.max(1, mine.reduce((s, x) => s + x.d, 0));
+  out.push([tradedPct >= 0.3 ? 'good' : 'bad', Math.round(tradedPct * 100) + '% of ' + (A.our ? 'our' : esc(T) + '\'s') + ' deaths were traded within 3 seconds' + (tradedPct < 0.3 ? '. Play closer together so every death can be swung.' : '.')]);
+  const order = { bad: 0, note: 1, good: 2 };
+  return out.sort((a, b) => order[a[0]] - order[b[0]]);
+}
+// ---- the page
+const RV = { tab: 'replay', round: 0, t: 0, playing: false, speed: 2, names: true, cones: true, focus: '', dPlayer: '', dSide: '', dFb: false, dLines: true };
+PAGES.replays = async function (el) {
+  const id = Number((location.hash.split('/')[2] || '').replace(/\D/g, ''));
+  if (id) return replayView(el, id);
+  const { data: rows, error } = await sb.from('replays').select('id,match_id,map,queue,started_at,score,our_team,uploaded_by,title,created_at').order('started_at', { ascending: false }).limit(60);
+  if (error && /replays/.test(error.message || '')) { el.innerHTML = '<div class="page-h"><div><h1>Match replays</h1></div></div>' + empty('Match replays need a database update. Ask your team owner to apply it.'); return; }
+  const list = rows || [];
+  el.innerHTML = '<div class="page-h"><div><h1>Match replays</h1><p class="muted">Drop in a VALORANT replay file and get a 2D round-by-round replay with first kills, trades, headshot %, clutches and where each player wins and loses their fights.</p></div></div>' +
+    '<label class="card rp-drop" id="rpdrop"><input type="file" id="rpfile" accept=".vrf" multiple hidden>' +
+      '<b>Drop .vrf replay files here, or click to choose</b>' +
+      '<span class="small muted">In VALORANT, open Career, pick the match and download its replay. The file is saved in <code>%localappdata%\\VALORANT\\Saved\\Demos</code> <button type="button" class="btn small ghost" id="rpcopy">Copy folder path</button></span>' +
+      '<span class="small muted">Only the match ID is read from the file. The file itself isn\'t uploaded, and anyone on the team can add replays.</span>' +
+      '<span class="small" id="rpstatus"></span></label>' +
+    (list.length ? '<div class="card"><div class="tablewrap"><table class="rp-list"><thead><tr><th>Map</th><th>Result</th><th>When</th><th>Mode</th><th></th></tr></thead><tbody>' +
+      list.map(r => { const sc = String(r.score || '').split('-').map(Number); const res = r.our_team && sc.length === 2 ? (sc[0] > sc[1] ? 'green' : sc[0] < sc[1] ? 'red' : '') : '';
+        return '<tr data-rp="' + r.id + '"><td><a href="#/replays/' + r.id + '"><b>' + esc(r.title || r.map || 'Match') + '</b></a>' + (r.title && r.map ? ' <span class="small muted">' + esc(r.map) + '</span>' : '') + '</td>' +
+          '<td><span class="pill ' + res + '">' + esc(r.score || '–') + '</span>' + (r.our_team ? '' : ' <span class="small muted">pick your side</span>') + '</td><td class="small">' + esc(r.started_at ? fmtWhen(r.started_at) : '') + '</td><td class="small muted">' + esc(r.queue || '') + '</td>' +
+          '<td class="num">' + (r.uploaded_by === S.me.id || isStaff() ? '<button class="btn small ghost danger-t" data-rpdel="' + r.id + '">Delete</button>' : '') + '</td></tr>'; }).join('') +
+      '</tbody></table></div></div>' : empty('No replays yet. Add your first one above.'));
+  const status = $('#rpstatus', el);
+  const handle = async files => {
+    let last = null;
+    for (const f of Array.from(files || [])) {
+      status.textContent = 'Reading ' + f.name + '…';
+      const mid = await vrfMatchId(f);
+      if (!mid) { status.textContent = f.name + ' isn\'t a VALORANT replay (no match ID inside).'; continue; }
+      status.textContent = 'Pulling the match from Riot… (about 10 seconds)';
+      try { const r = await riotCall({ action: 'replay', match_id: mid }); last = r.id; status.textContent = 'Added ' + (r.map || 'match') + ' ' + (r.score || ''); }
+      catch (err) { status.textContent = f.name + ': ' + err.message; }
+    }
+    if (last) location.hash = '#/replays/' + last;
+  };
+  $('#rpfile', el).onchange = e => handle(e.target.files);
+  const drop = $('#rpdrop', el);
+  drop.addEventListener('dragover', e => { e.preventDefault(); drop.classList.add('on'); });
+  drop.addEventListener('dragleave', () => drop.classList.remove('on'));
+  drop.addEventListener('drop', e => { e.preventDefault(); drop.classList.remove('on'); handle(e.dataTransfer.files); });
+  $('#rpcopy', el).onclick = e => { e.preventDefault(); e.stopPropagation(); try { navigator.clipboard.writeText('%localappdata%\\VALORANT\\Saved\\Demos'); toast('Copied. Paste it into File Explorer\'s address bar.'); } catch (err) { toast('Copy failed'); } };
+  $$('[data-rpdel]', el).forEach(b => b.onclick = async () => { if (!confirm('Delete this replay and its notes?')) return; const { error: e2 } = await sb.from('replays').delete().eq('id', Number(b.dataset.rpdel)); toast(e2 ? e2.message : 'Deleted'); PAGES.replays(el); });
+};
+async function replayView(el, id) {
+  const { data: row, error } = await sb.from('replays').select('*').eq('id', id).maybeSingle();
+  if (error || !row) { el.innerHTML = '<p><a href="#/replays">← All replays</a></p>' + empty('That replay isn\'t here any more.'); return; }
+  const cal = (await valMaps())[String(row.map || '').toLowerCase()] || null;
+  const D = row.data || {};
+  let A = rpAnalyze(D, row.our_team, cal);
+  const { data: notes } = await sb.from('replay_notes').select('*').eq('replay_id', id).order('round').order('ms');
+  const ctx = { el, row, cal, D, notes: notes || [] };
+  if (RV.id !== id) Object.assign(RV, { id, round: 0, t: 0, playing: false, focus: '', dPlayer: '' });
+  const draw = () => {
+    A = rpAnalyze(D, row.our_team, cal); ctx.A = A;
+    const T = A.our;
+    const sc = A.teams.map(t => (D.teams || []).find(x => x.t === t) || { w: A.info.filter(r => r.w === t).length });
+    const us = T ? sc[A.teams.indexOf(T)].w : null, them = T ? sc[A.teams.indexOf(A.them)].w : null;
+    el.innerHTML = '<p class="small" style="margin:0 0 8px"><a href="#/replays">← All replays</a></p>' +
+      '<div class="page-h"><div><h1>' + esc(row.title || D.map || 'Match') + (T ? ' <span class="rp-score ' + (us > them ? 'w' : us < them ? 'l' : '') + '">' + us + '–' + them + '</span>' : ' <span class="rp-score">' + A.teams.map((t, i) => esc(t) + ' ' + sc[i].w).join(' · ') + '</span>') + '</h1>' +
+        '<p class="muted">' + esc([D.queue, D.started_at ? fmtWhen(D.started_at) : '', A.R + ' rounds', D.version ? String(D.version).replace(/^release-/, 'Patch ') : ''].filter(Boolean).join(' · ')) + '</p></div>' +
+        '<div class="row" style="gap:8px"><label class="small muted">We were</label><select id="rpside"><option value="">Pick a side</option>' + A.teams.map(t => '<option value="' + esc(t) + '"' + (t === T ? ' selected' : '') + '>' + esc(t) + ' (' + esc((D.players || []).filter(p => p.t === t).map(p => p.n).slice(0, 2).join(', ')) + '…)</option>').join('') + '</select></div></div>' +
+      '<nav class="tabs rp-tabs">' + [['replay', '2D replay'], ['players', 'Player stats'], ['duels', 'Duels & angles'], ['rounds', 'Rounds & economy']].map(([k, l]) => '<a href="#" data-rvt="' + k + '"' + (RV.tab === k ? ' class="active"' : '') + '>' + l + '</a>').join('') + '</nav>' +
+      '<div id="rvbody"></div>';
+    $$('[data-rvt]', el).forEach(a => a.onclick = e => { e.preventDefault(); RV.tab = a.dataset.rvt; RV.playing = false; draw(); });
+    $('#rpside', el).onchange = async e => { row.our_team = e.target.value || null; if (row.uploaded_by === S.me.id || isStaff()) await sb.from('replays').update({ our_team: row.our_team }).eq('id', row.id); draw(); };
+    const body = $('#rvbody', el);
+    if (RV.tab === 'players') rpPlayersTab(body, A);
+    else if (RV.tab === 'duels') rpDuelsTab(body, A, ctx);
+    else if (RV.tab === 'rounds') rpRoundsTab(body, A, () => { RV.tab = 'replay'; draw(); });
+    else rpViewerTab(body, A, ctx);
+  };
+  draw();
+}
+function rpPlayersTab(box, A) {
+  const R = Math.max(1, A.R);
+  const row = x => { const p = x.p, sh = x.hs + x.bs + x.ls;
+    return '<tr class="' + (A.our && p.t === A.our ? 'rp-us' : '') + '"><td class="rp-pn">' + rpAgentImg(p) + '<div><b>' + esc(p.n) + '</b><div class="small muted">' + esc(p.a) + (p.rank ? ' · ' + esc(p.rank) : '') + '</div></div></td>' +
+      '<td class="num">' + Math.round(x.s / R) + '</td><td class="num">' + x.k + '</td><td class="num">' + x.d + '</td><td class="num">' + x.a + '</td>' +
+      '<td class="num ' + (x.k - x.d > 0 ? 'pos' : x.k - x.d < 0 ? 'neg' : '') + '">' + (x.k - x.d > 0 ? '+' : '') + (x.k - x.d) + '</td>' +
+      '<td class="num">' + Math.round(x.dmg / R) + '</td><td class="num">' + (sh ? Math.round(100 * x.hs / sh) + '%' : '–') + '</td><td class="num">' + Math.round(100 * x.kast / R) + '%</td>' +
+      '<td class="num">' + x.fk + '</td><td class="num">' + x.fd + '</td><td class="num ' + (x.fk - x.fd > 0 ? 'pos' : x.fk - x.fd < 0 ? 'neg' : '') + '">' + (x.fk - x.fd > 0 ? '+' : '') + (x.fk - x.fd) + '</td>' +
+      '<td class="num">' + x.tr + '</td><td class="num">' + x.trd + '/' + x.d + '</td><td class="num">' + (x.mk[2] + x.mk[3] + x.mk[4] + x.mk[5]) + '</td><td class="num">' + x.clw + '/' + x.cla + '</td>' +
+      '<td class="num">' + (x.faced ? x.away + '/' + x.faced : '–') + '</td><td class="num">' + (x.ab.reduce((a, b) => a + b, 0) / R).toFixed(1) + '</td><td class="num">' + x.pl + '/' + x.df + '</td></tr>'; };
+  const head = '<thead><tr><th>Player</th><th class="num" title="Average combat score">ACS</th><th class="num">K</th><th class="num">D</th><th class="num">A</th><th class="num">+/–</th><th class="num" title="Average damage per round">ADR</th><th class="num" title="Headshots out of all shots that hit">HS %</th><th class="num" title="Rounds with a kill, assist, survival or traded death">KAST</th>' +
+    '<th class="num" title="First kill of the round">FK</th><th class="num" title="First death of the round">FD</th><th class="num">FK–FD</th><th class="num" title="Kills within 3 s of the enemy killing a teammate">Trades</th><th class="num" title="Deaths a teammate traded within 3 s">Traded</th>' +
+    '<th class="num" title="Rounds with 2+ kills">Multi</th><th class="num" title="1vX situations won / faced">Clutch</th><th class="num" title="Deaths where they were facing more than 70° away from their killer">Looking away</th><th class="num" title="Abilities used per round">Util/rd</th><th class="num">Plant/Def</th></tr></thead>';
+  const order = A.our ? [A.our, A.them] : A.teams;
+  const ins = rpInsights(A);
+  box.innerHTML = '<div class="card"><h3 style="margin:0 0 8px">What stands out' + (A.our ? '' : ' (pick your side above to see it from your team\'s view)') + '</h3>' +
+      '<ul class="rp-ins">' + ins.map(([k, t]) => '<li class="' + k + '"><i class="vk ' + (k === 'note' ? 'note' : k) + '"></i><span>' + t + '</span></li>').join('') + '</ul></div>' +
+    order.map(t => '<div class="card"><h3 style="margin:0 0 8px">' + esc(rpTeamLabel(A, t)) + (A.our ? ' <span class="small muted">' + esc(t) + '</span>' : '') + ' <span class="small muted">' + A.info.filter(r => r.w === t).length + ' rounds</span></h3><div class="tablewrap"><table class="rp-stats">' + head + '<tbody>' +
+      Array.from(A.st.values()).filter(x => x.p.t === t).sort((a, b) => b.s - a.s).map(row).join('') + '</tbody></table></div></div>').join('') +
+    '<p class="small muted">Trades use a 3-second window. "Looking away" compares where the player was last seen facing (up to 2.5 s before dying) with where their killer stood' + (A.face ? '' : ' (not available for this match)') + '.</p>';
+}
+function rpDuelStats(A, list, meId) {
+  const reg = {}, pair = {}, rng = { Close: { w: 0, l: 0 }, Mid: { w: 0, l: 0 }, Long: { w: 0, l: 0 } }, wpn = {};
+  list.forEach(d => {
+    const won = meId(d.k), myReg = won ? d.kreg : d.vreg, enReg = won ? d.vreg : d.kreg;
+    if (myReg) { const o = reg[myReg] = reg[myReg] || { w: 0, l: 0, fw: 0, fl: 0, away: 0 }; won ? o.w++ : o.l++; if (d.fb) won ? o.fw++ : o.fl++; if (!won && d.vAway) o.away++; }
+    if (myReg && enReg) { const key = myReg + '|' + enReg; const o = pair[key] = pair[key] || { w: 0, l: 0 }; won ? o.w++ : o.l++; }
+    if (d.dist != null) { const b = d.dist < 1000 ? 'Close' : d.dist < 2500 ? 'Mid' : 'Long'; won ? rng[b].w++ : rng[b].l++; }
+    if (won && d.w) wpn[d.w] = (wpn[d.w] || 0) + 1;
+  });
+  return { reg, pair, rng, wpn };
+}
+const rpWinPill = (w, l) => { const n = w + l; if (!n) return '–'; const p = w / n; return '<span class="pill ' + (n >= 2 ? (p >= 0.6 ? 'green' : p <= 0.4 ? 'red' : '') : '') + '">' + Math.round(100 * p) + '%</span>'; };
+function rpDuelsTab(box, A, ctx) {
+  const T = A.our;
+  const players = Array.from(A.st.values()).sort((a, b) => (a.p.t === T ? 0 : 1) - (b.p.t === T ? 0 : 1) || a.p.n.localeCompare(b.p.n));
+  const sel = RV.dPlayer;
+  const meId = sel && !/^team:/.test(sel) ? (id => id === sel) : (id => A.tOf(id) === (sel ? sel.slice(5) : (T || A.teams[0])));
+  const list = A.duels.filter(d => (meId(d.k) || meId(d.v)) && !(meId(d.k) && meId(d.v)) && (!RV.dFb || d.fb) &&
+    (!RV.dSide || (RV.dSide === 'A') === (meId(d.k) ? d.katk : !d.katk)));
+  const s = rpDuelStats(A, list, meId);
+  const won = list.filter(d => meId(d.k)).length, lost = list.length - won;
+  const pts = list.map(d => { const w = meId(d.k), me = w ? d.kp : d.vp, en = w ? d.vp : d.kp;
+    return me ? { x: me[0], y: me[1], ox: en && en[0], oy: en && en[1], k: w, fb: d.fb, t: (w ? rpName(A, d.k) + ' killed ' + rpName(A, d.v) : rpName(A, d.v) + ' died to ' + rpName(A, d.k)) + ' · R' + (d.r + 1) + ' ' + fmtMs(d.t) + (d.w ? ' · ' + d.w : '') + (d.vAway && !w ? ' · looking away' : '') } : null; }).filter(Boolean);
+  const regRows = Object.entries(s.reg).sort((a, b) => (b[1].w + b[1].l) - (a[1].w + a[1].l));
+  const pairRows = Object.entries(s.pair).filter(([, o]) => o.w + o.l >= 2).sort((a, b) => (b[1].w + b[1].l) - (a[1].w + a[1].l)).slice(0, 10);
+  const opt = (v, l) => '<option value="' + esc(v) + '"' + (RV.dPlayer === v ? ' selected' : '') + '>' + esc(l) + '</option>';
+  box.innerHTML = '<div class="card"><div class="row kmctl"><select id="rdp">' + opt('', T ? 'Our team' : A.teams[0]) + (A.teams.map(t => t === (T || A.teams[0]) ? '' : opt('team:' + t, T ? 'Enemy team' : t)).join('')) +
+      players.map(x => opt(x.p.id, x.p.n + ' (' + x.p.a + (T ? (x.p.t === T ? '' : ', enemy') : ', ' + x.p.t) + ')')).join('') + '</select>' +
+      '<select id="rds"><option value=""' + (!RV.dSide ? ' selected' : '') + '>Both sides</option><option value="A"' + (RV.dSide === 'A' ? ' selected' : '') + '>Attack</option><option value="D"' + (RV.dSide === 'D' ? ' selected' : '') + '>Defense</option></select>' +
+      '<label class="small row" style="gap:4px"><input type="checkbox" id="rdf"' + (RV.dFb ? ' checked' : '') + '> First duels only</label>' +
+      '<label class="small row" style="gap:4px"><input type="checkbox" id="rdl"' + (RV.dLines ? ' checked' : '') + '> Lines to the enemy</label></div>' +
+    '<div class="kgrid"><div>' + killMapHtml(ctx.cal, pts, { lines: RV.dLines, heat: true }) + killLegend() + '</div><div>' +
+      '<div class="mini-kpis" style="grid-template-columns:repeat(2,1fr)">' + kpi(won + '–' + lost, 'Duels won–lost') + kpi(rpWinPill(won, lost), 'Duel win %') +
+        kpi(list.filter(d => d.fb && meId(d.k)).length + '–' + list.filter(d => d.fb && !meId(d.k)).length, 'First duels') + kpi(list.filter(d => !meId(d.k) && d.vAway).length, 'Deaths looking away') + '</div>' +
+      '<h3 style="margin:14px 0 6px">By range</h3><div class="tablewrap"><table><thead><tr><th>Range</th><th class="num">W–L</th><th class="num">Win %</th></tr></thead><tbody>' +
+        [['Close', 'under 10 m'], ['Mid', '10–25 m'], ['Long', 'over 25 m']].map(([k, l]) => '<tr><td>' + k + ' <span class="small muted">' + l + '</span></td><td class="num">' + s.rng[k].w + '–' + s.rng[k].l + '</td><td class="num">' + rpWinPill(s.rng[k].w, s.rng[k].l) + '</td></tr>').join('') + '</tbody></table></div>' +
+      (Object.keys(s.wpn).length ? '<p class="small" style="margin:10px 0 0"><span class="muted">Kills with:</span> ' + Object.entries(s.wpn).sort((a, b) => b[1] - a[1]).slice(0, 6).map(([w, n]) => esc(w) + ' ' + n).join(' · ') + '</p>' : '') +
+    '</div></div></div>' +
+    (A.hasRegions ? '<div class="card"><h3 style="margin:0 0 4px">Winning and losing angles</h3><p class="small muted" style="margin:0 0 8px">Where ' + (sel && !/^team:/.test(sel) ? esc(rpName(A, sel)) : 'the team') + ' stood when each fight was won or lost.</p>' +
+      (regRows.length ? '<div class="tablewrap"><table><thead><tr><th>Position</th><th class="num">Duels</th><th class="num">W–L</th><th class="num">Win %</th><th class="num">First duels W–L</th><th class="num" title="Deaths where they were facing away from the killer">Caught looking away</th></tr></thead><tbody>' +
+        regRows.map(([r, o]) => '<tr><td><b>' + esc(r) + '</b></td><td class="num">' + (o.w + o.l) + '</td><td class="num">' + o.w + '–' + o.l + '</td><td class="num">' + rpWinPill(o.w, o.l) + '</td><td class="num">' + o.fw + '–' + o.fl + '</td><td class="num">' + (o.away || '') + '</td></tr>').join('') + '</tbody></table></div>' : empty('No fights with positions for this filter.')) +
+      (pairRows.length ? '<h3 style="margin:14px 0 6px">Matchups</h3><p class="small muted" style="margin:0 0 8px">Our position against where the enemy was.</p><div class="tablewrap"><table><thead><tr><th>From</th><th>Against enemy at</th><th class="num">W–L</th><th class="num">Win %</th></tr></thead><tbody>' +
+        pairRows.map(([k, o]) => { const [a, b] = k.split('|'); return '<tr><td>' + esc(a) + '</td><td>' + esc(b) + '</td><td class="num">' + o.w + '–' + o.l + '</td><td class="num">' + rpWinPill(o.w, o.l) + '</td></tr>'; }).join('') + '</tbody></table></div>' : '') + '</div>'
+      : '<p class="small muted">Callout names couldn\'t load, so fights aren\'t grouped by position. The map still shows where each one happened.</p>');
+  $('#rdp', box).onchange = e => { RV.dPlayer = e.target.value; rpDuelsTab(box, A, ctx); };
+  $('#rds', box).onchange = e => { RV.dSide = e.target.value; rpDuelsTab(box, A, ctx); };
+  $('#rdf', box).onchange = e => { RV.dFb = e.target.checked; rpDuelsTab(box, A, ctx); };
+  $('#rdl', box).onchange = e => { RV.dLines = e.target.checked; rpDuelsTab(box, A, ctx); };
+}
+function rpRoundsTab(box, A, open) {
+  const T = A.our || A.teams[0], O = A.other(T);
+  const sideW = s => A.info.filter(r => (r.atk === T) === (s === 'A') && r.w === T).length, sideN = s => A.info.filter(r => (r.atk === T) === (s === 'A')).length;
+  const buyRec = (mine, theirs) => { const l = A.info.filter(r => r.buyType[T] === mine && (!theirs || r.buyType[O] === theirs)); return l.filter(r => r.w === T).length + '/' + l.length; };
+  const endTxt = e => /defus/i.test(e) ? 'Defused' : /detonat/i.test(e) ? 'Spike exploded' : /time|expire/i.test(e) ? 'Time ran out' : /surrender/i.test(e) ? 'Surrender' : 'Elimination';
+  box.innerHTML = '<div class="card"><div class="mini-kpis rp-kpis">' + kpi(sideW('A') + '/' + sideN('A'), 'Attack rounds won') + kpi(sideW('D') + '/' + sideN('D'), 'Defense rounds won') +
+      kpi(A.info.filter(r => (r.i === 0 || r.i === 12) && r.w === T).length + '/' + A.info.filter(r => r.i === 0 || r.i === 12).length, 'Pistols won') +
+      kpi(buyRec('Full buy'), 'Full buys won') + kpi(buyRec('Full buy', 'Eco'), 'Anti-ecos won') + kpi(buyRec('Eco'), 'Eco rounds won') + kpi(buyRec('Half buy'), 'Half buys won') + '</div>' +
+    (A.our ? '' : '<p class="small muted" style="margin:8px 0 0">Shown for ' + esc(T) + '. Pick your side at the top to flip it.</p>') + '</div>' +
+    '<div class="card"><div class="tablewrap"><table class="rp-rounds"><thead><tr><th>#</th><th>Side</th><th>Result</th><th>How</th><th>Buy (' + esc(rpTeamLabel(A, T)) + ' / ' + esc(rpTeamLabel(A, O)) + ')</th><th>First blood</th><th>Spike</th><th class="num">Kills</th><th>Notable</th><th></th></tr></thead><tbody>' +
+    A.info.map(r => { const won = r.w === T;
+      return '<tr><td><b>' + (r.i + 1) + '</b></td><td>' + (r.atk === T ? 'Attack' : 'Defense') + '</td><td><span class="pill ' + (won ? 'green' : 'red') + '">' + (won ? 'Won' : 'Lost') + '</span></td><td class="small">' + esc(endTxt(r.end)) + '</td>' +
+        '<td class="small">' + esc(r.buyType[T]) + ' <span class="muted">' + Math.round(r.buy[T] / 100) / 10 + 'k</span> / ' + esc(r.buyType[O]) + ' <span class="muted">' + Math.round(r.buy[O] / 100) / 10 + 'k</span></td>' +
+        '<td class="small">' + (r.fb ? '<span class="' + (A.tOf(r.fb.k) === T ? 'pos' : 'neg') + '">' + esc(rpName(A, r.fb.k)) + '</span> → ' + esc(rpName(A, r.fb.v)) + ' <span class="muted">' + fmtMs(r.fb.t) + '</span>' : '–') + '</td>' +
+        '<td class="small">' + (r.plant && r.plant.s ? esc(r.plant.s) + ' <span class="muted">' + fmtMs(r.plant.t) + ' by ' + esc(rpName(A, r.plant.by)) + '</span>' + (r.defuse && r.defuse.by ? ' · defused' : '') : '–') + '</td>' +
+        '<td class="num">' + r.kills[T] + '–' + r.kills[O] + '</td>' +
+        '<td class="small">' + [r.clutch ? esc(rpName(A, r.clutch.id)) + ' 1v' + r.clutch.vs + (r.clutch.won ? ' won' : ' lost') : '', r.top && r.top[1] >= 3 ? esc(rpName(A, r.top[0])) + ' ' + r.top[1] + 'K' : ''].filter(Boolean).join(' · ') + '</td>' +
+        '<td><button class="btn small ghost" data-rvopen="' + r.i + '">Watch</button></td></tr>'; }).join('') + '</tbody></table></div></div>';
+  $$('[data-rvopen]', box).forEach(b => b.onclick = () => { RV.round = Number(b.dataset.rvopen); RV.t = 0; open(); });
+}
+// ---- 2D viewer: positions are exact at every kill, plant and defuse, and drawn in a straight line in between
+function rpTracks(A, i) {
+  const ks = A.KR[i] || [], r = A.D.rounds[i] || {};
+  const tr = new Map(), add = (id, t, x, y, rad) => { if (x == null || y == null) return; if (!tr.has(id)) tr.set(id, []); tr.get(id).push([t, x, y, rad]); };
+  const deaths = new Map();
+  ks.forEach(k => { (k.pl || []).forEach(p => add(p[0], k.t, p[1], p[2], p[3])); if (k.vl) { add(k.v, k.t, k.vl[0], k.vl[1], null); deaths.set(k.v, { t: k.t, x: k.vl[0], y: k.vl[1] }); } else deaths.set(k.v, { t: k.t }); });
+  [r.pl, r.df].forEach(e => { if (e) (e.pl || []).forEach(p => add(p[0], e.t, p[1], p[2], p[3])); });
+  tr.forEach(l => l.sort((a, b) => a[0] - b[0]));
+  const times = ks.map(k => k.t).concat([r.pl && r.pl.t, r.df && r.df.t].filter(x => x != null));
+  const start = times.length ? Math.max(0, Math.min(...times) - 5000) : 0;
+  const end = (times.length ? Math.max(...times) : 0) + 4000;
+  return { tr, deaths, start, end, ks, r };
+}
+function rpPosAt(list, t) {
+  if (!list || !list.length) return null;
+  if (t <= list[0][0]) return list[0];
+  for (let j = 1; j < list.length; j++) {
+    const b = list[j]; if (t > b[0]) continue;
+    const a = list[j - 1], f = b[0] === a[0] ? 1 : (t - a[0]) / (b[0] - a[0]);
+    let rad = a[3] != null ? a[3] : b[3];
+    if (a[3] != null && b[3] != null) { let d = b[3] - a[3]; while (d > Math.PI) d -= 2 * Math.PI; while (d < -Math.PI) d += 2 * Math.PI; rad = a[3] + d * f; }
+    return [t, a[1] + (b[1] - a[1]) * f, a[2] + (b[2] - a[2]) * f, rad];
+  }
+  const last = list[list.length - 1]; let rad = last[3]; for (let j = list.length - 1; rad == null && j >= 0; j--) rad = list[j][3];
+  return [t, last[1], last[2], rad];
+}
+function rpTransform(A, cal) {
+  if (cal) return (x, y) => [(y * cal.xMultiplier + cal.xScalarToAdd) * 1000, (x * cal.yMultiplier + cal.yScalarToAdd) * 1000];
+  const xs = [], ys = []; (A.D.kills || []).forEach(k => (k.pl || []).forEach(p => { xs.push(p[1]); ys.push(p[2]); }));
+  if (!xs.length) return () => [500, 500];
+  const mnx = Math.min(...xs), mxx = Math.max(...xs), mny = Math.min(...ys), mxy = Math.max(...ys), span = Math.max(1, mxx - mnx, mxy - mny);
+  return (x, y) => [60 + (y - mny) / span * 880, 60 + (x - mnx) / span * 880];
+}
+function rpViewerTab(box, A, ctx) {
+  const T = A.our;
+  if (RV.round >= A.R) RV.round = 0;
+  const tf = rpTransform(A, ctx.cal);
+  const roundsHtml = A.info.map(r => { const won = T ? r.w === T : null;
+    return '<button class="rp-rd ' + (won === null ? (/red/i.test(r.w) ? 'red' : 'blue') : won ? 'w' : 'l') + (r.i === RV.round ? ' on' : '') + (r.i === 12 ? ' half' : '') + '" data-rd="' + r.i + '" title="Round ' + (r.i + 1) + (r.plant && r.plant.s ? ' · plant ' + esc(r.plant.s) : '') + '">' + (r.i + 1) + '</button>'; }).join('');
+  box.innerHTML = '<div class="card rp-roundbar"><div class="rp-rds">' + roundsHtml + '</div></div>' +
+    '<div class="rp-grid"><div class="card rp-mapcard"><div class="rp-map">' + (ctx.cal ? '<img src="' + esc(ctx.cal.displayIcon) + '" alt="">' : '<div class="kmap-blank"></div>') + '<svg id="rpsvg" viewBox="0 0 1000 1000" preserveAspectRatio="none"></svg><div class="rp-hud" id="rphud"></div></div>' +
+      '<div class="rp-ctl"><button class="btn small" id="rpplay">▶ Play</button><input type="range" id="rpscrub" min="0" max="1000" value="0" class="grow"><span class="small rp-clock" id="rpclock">0:00</span></div>' +
+      '<div class="rp-ticks" id="rpticks"></div>' +
+      '<div class="row rp-opts"><select id="rpspd">' + [1, 2, 4, 8].map(s => '<option value="' + s + '"' + (RV.speed === s ? ' selected' : '') + '>' + s + '× speed</option>').join('') + '</select>' +
+        '<select id="rpfocus"><option value="">Everyone</option>' + (A.D.players || []).map(p => '<option value="' + esc(p.id) + '"' + (RV.focus === p.id ? ' selected' : '') + '>' + esc(p.n) + ' (' + esc(p.a) + ')</option>').join('') + '</select>' +
+        '<label class="small row" style="gap:4px"><input type="checkbox" id="rpnames"' + (RV.names ? ' checked' : '') + '> Names</label>' +
+        '<label class="small row" style="gap:4px"><input type="checkbox" id="rpcones"' + (RV.cones ? ' checked' : '') + '> Where they\'re looking</label></div>' +
+      '<p class="small muted" style="margin:8px 0 0">Positions are exact at every kill, plant and defuse; in between they\'re drawn in a straight line, so treat paths as a guide.' + (A.face ? '' : ' View directions aren\'t available for this match.') + '</p></div>' +
+    '<div class="rp-side"><div class="card"><h3 style="margin:0 0 6px" id="rptitle"></h3><div id="rpfeed" class="rp-feed"></div></div><div class="card" id="rploads"></div><div class="card" id="rpnotes"></div></div></div>';
+  const svg = $('#rpsvg', box);
+  let tk = rpTracks(A, RV.round);
+  const info = A.info[RV.round];
+  const col = t => rpTeamCls(A, t);
+  // static layers
+  const ns = 'http://www.w3.org/2000/svg';
+  const mk = (tag, attrs, parent) => { const n = document.createElementNS(ns, tag); Object.entries(attrs || {}).forEach(([k, v]) => n.setAttribute(k, v)); (parent || svg).appendChild(n); return n; };
+  svg.innerHTML = '<defs><clipPath id="rpclip"><circle r="15" cx="0" cy="0"/></clipPath></defs>';
+  const gSpike = mk('g', {}), gLines = mk('g', {}), gDead = mk('g', {}), gLive = mk('g', {});
+  const nodes = new Map();
+  (A.D.players || []).forEach(p => {
+    const g = mk('g', { class: 'rp-pl ' + col(p.t) }, gLive);
+    const cone = mk('path', { class: 'rp-cone', d: 'M0 0 L70 -26 A75 75 0 0 1 70 26 Z' }, g);
+    mk('circle', { r: 17, class: 'rp-dot' }, g);
+    if (p.ai) { const im = mk('image', { href: 'https://media.valorant-api.com/agents/' + p.ai + '/displayicon.png', x: -15, y: -15, width: 30, height: 30, 'clip-path': 'url(#rpclip)' }, g); im.addEventListener('error', () => im.remove()); }
+    const lab = mk('text', { y: 34, class: 'rp-lab', 'text-anchor': 'middle' }, g); lab.textContent = p.n;
+    const dead = mk('g', { class: 'rp-dead ' + col(p.t) }, gDead);
+    mk('path', { d: 'M-9 -9 L9 9 M9 -9 L-9 9' }, dead);
+    nodes.set(p.id, { g, cone, lab, dead, p });
+  });
+  const spike = mk('g', { class: 'rp-spike' }, gSpike); mk('rect', { x: -11, y: -11, width: 22, height: 22, transform: 'rotate(45)' }, spike); const spikeTxt = mk('text', { y: 4, 'text-anchor': 'middle' }, spike); spikeTxt.textContent = '';
+  // ticks, feed, loadouts, notes
+  const span = Math.max(1, tk.end - tk.start);
+  const pctOf = t => ((t - tk.start) / span * 100).toFixed(2) + '%';
+  $('#rpticks', box).innerHTML = tk.ks.map(k => '<i class="' + col(A.tOf(k.k)) + '" style="left:' + pctOf(k.t) + '" title="' + esc(rpName(A, k.k) + ' → ' + rpName(A, k.v)) + '"></i>').join('') +
+    (tk.r.pl ? '<i class="spk" style="left:' + pctOf(tk.r.pl.t) + '" title="Spike planted"></i>' : '') + (tk.r.df ? '<i class="spk" style="left:' + pctOf(tk.r.df.t) + '" title="Defused"></i>' : '') +
+    ctx.notes.filter(n => n.round === RV.round).map(n => '<i class="nt" style="left:' + pctOf(n.ms) + '" title="' + esc(n.body) + '"></i>').join('');
+  $('#rptitle', box).innerHTML = 'Round ' + (RV.round + 1) + ' <span class="pill ' + (T ? (info.w === T ? 'green' : 'red') : '') + '">' + (T ? (info.w === T ? 'Won' : 'Lost') : esc(info.w) + ' won') + '</span> <span class="small muted">' + (T ? (info.atk === T ? 'We attack' : 'We defend') : esc(info.atk) + ' attack') + '</span>';
+  $('#rpfeed', box).innerHTML = (tk.ks.length ? tk.ks.map((k, j) => '<button class="rp-kill ' + col(A.tOf(k.k)) + '" data-kt="' + k.t + '" data-kj="' + j + '"><span class="muted">' + fmtMs(k.t) + '</span> ' + rpAgentImg(A.P.get(k.k), 18) + '<b>' + esc(rpName(A, k.k)) + '</b> <span class="muted">' + esc(k.w || '') + '</span> ' + rpAgentImg(A.P.get(k.v), 18) + esc(rpName(A, k.v)) +
+      (k._fb ? ' <span class="rp-tag">First blood</span>' : '') + (k._trade ? ' <span class="rp-tag">Trade</span>' : '') + '</button>').join('') : '<p class="small muted">No kills this round.</p>') +
+    (tk.r.pl ? '<div class="small rp-ev">' + fmtMs(tk.r.pl.t) + ' · Spike planted ' + esc(tk.r.pl.s || '') + ' by ' + esc(rpName(A, tk.r.pl.by)) + '</div>' : '') +
+    (tk.r.df ? '<div class="small rp-ev">' + fmtMs(tk.r.df.t) + ' · Defused by ' + esc(rpName(A, tk.r.df.by)) + '</div>' : '') +
+    (info.clutch ? '<div class="small rp-ev">' + esc(rpName(A, info.clutch.id)) + ' in a 1v' + info.clutch.vs + ' clutch, ' + (info.clutch.won ? 'won it' : 'lost it') + '</div>' : '');
+  const ps = (tk.r.ps || []).slice().sort((a, b) => (A.tOf(a.id) === (T || A.teams[0]) ? 0 : 1) - (A.tOf(b.id) === (T || A.teams[0]) ? 0 : 1));
+  $('#rploads', box).innerHTML = '<h3 style="margin:0 0 6px">Loadouts <span class="small muted">' + A.teams.map(t => esc(rpTeamLabel(A, t)) + ' ' + esc(info.buyType[t]) + ' (' + Math.round(info.buy[t] / 100) / 10 + 'k)').join(' · ') + '</span></h3>' +
+    (ps.length ? '<div class="rp-loads">' + ps.map(x => '<div class="' + col(A.tOf(x.id)) + '">' + rpAgentImg(A.P.get(x.id), 18) + '<b>' + esc(rpName(A, x.id)) + '</b><span class="small muted">' + esc([x.wp, x.ar].filter(Boolean).join(' · ') || '–') + '</span><span class="small num">' + (x.lv || 0).toLocaleString() + '</span></div>').join('') + '</div>' : '<p class="small muted">No loadout data.</p>');
+  rpNotesBox($('#rpnotes', box), A, ctx, () => RV.t, t => { RV.t = t; frame(true); });
+  // drawing
+  const hud = $('#rphud', box), clock = $('#rpclock', box), scrub = $('#rpscrub', box);
+  const dirOf = (x, y, rad) => { const fr = A.face ? A.face(rad) : rad; const a = tf(x, y), b = tf(x + Math.cos(fr) * 100, y + Math.sin(fr) * 100); return Math.atan2(b[1] - a[1], b[0] - a[0]) * 180 / Math.PI; };
+  if (RV.t < tk.start || RV.t > tk.end) RV.t = tk.start;
+  function frame(fromUser) {
+    const t = RV.t;
+    let aliveC = {}; A.teams.forEach(x => aliveC[x] = 0);
+    nodes.forEach((n, id) => {
+      const dth = tk.deaths.get(id);
+      const isDead = dth && t >= dth.t;
+      const pos = rpPosAt(tk.tr.get(id), Math.min(t, dth ? dth.t : t));
+      const dim = RV.focus && RV.focus !== id ? ' dim' : '';
+      if (!pos || isDead) { n.g.setAttribute('display', 'none'); }
+      else { const [u, v] = tf(pos[1], pos[2]); n.g.setAttribute('display', ''); n.g.setAttribute('transform', 'translate(' + u.toFixed(1) + ' ' + v.toFixed(1) + ')'); n.g.setAttribute('class', 'rp-pl ' + col(n.p.t) + dim);
+        if (RV.cones && pos[3] != null && A.face) { n.cone.setAttribute('display', ''); n.cone.setAttribute('transform', 'rotate(' + dirOf(pos[1], pos[2], pos[3]).toFixed(1) + ')'); } else n.cone.setAttribute('display', 'none');
+        n.lab.setAttribute('display', RV.names ? '' : 'none'); aliveC[n.p.t]++; }
+      if (isDead && dth.x != null) { const [u, v] = tf(dth.x, dth.y); n.dead.setAttribute('display', ''); n.dead.setAttribute('transform', 'translate(' + u.toFixed(1) + ' ' + v.toFixed(1) + ')'); n.dead.setAttribute('class', 'rp-dead ' + col(n.p.t) + dim); }
+      else n.dead.setAttribute('display', 'none');
+    });
+    // kill lines for 1.5 s after each kill
+    gLines.innerHTML = '';
+    tk.ks.forEach(k => { if (t < k.t || t - k.t > 1500) return; const a = (k.pl || []).find(p => p[0] === k.k), v = k.vl; if (!a || !v) return; const [x1, y1] = tf(a[1], a[2]), [x2, y2] = tf(v[0], v[1]);
+      const ln = document.createElementNS(ns, 'line'); ln.setAttribute('x1', x1); ln.setAttribute('y1', y1); ln.setAttribute('x2', x2); ln.setAttribute('y2', y2); ln.setAttribute('class', 'rp-shot ' + col(A.tOf(k.k))); ln.setAttribute('opacity', (1 - (t - k.t) / 1500).toFixed(2)); gLines.appendChild(ln); });
+    const pl = tk.r.pl, df = tk.r.df;
+    if (pl && pl.at && t >= pl.t) { const [u, v] = tf(pl.at[0], pl.at[1]); spike.setAttribute('display', ''); spike.setAttribute('transform', 'translate(' + u + ' ' + v + ')'); spike.setAttribute('class', 'rp-spike' + (df && t >= df.t ? ' defused' : '')); spikeTxt.textContent = pl.s || ''; }
+    else spike.setAttribute('display', 'none');
+    const counts = A.teams.map(x => aliveC[x]);
+    const ourI = T ? A.teams.indexOf(T) : 0;
+    hud.innerHTML = '<b>R' + (RV.round + 1) + '</b> ' + fmtMs(t) + ' <span class="rp-alive">' + counts[ourI] + 'v' + counts[1 - ourI] + '</span>' + (pl && t >= pl.t && !(df && t >= df.t) ? ' <span class="rp-planted">Spike down ' + fmtMs(t - pl.t) + '</span>' : '');
+    clock.textContent = fmtMs(t);
+    if (!fromUser || document.activeElement !== scrub) scrub.value = Math.round((t - tk.start) / span * 1000);
+    $$('.rp-kill', box).forEach(b => b.classList.toggle('now', Number(b.dataset.kt) <= t && t - Number(b.dataset.kt) < 2500));
+  }
+  let lastTs = null;
+  const loop = ts => {
+    if (!document.body.contains(svg) || !RV.playing) { lastTs = null; return; }
+    if (lastTs != null) RV.t = Math.min(tk.end, RV.t + (ts - lastTs) * RV.speed);
+    lastTs = ts; frame();
+    if (RV.t >= tk.end) { RV.playing = false; $('#rpplay', box).textContent = '▶ Play'; return; }
+    requestAnimationFrame(loop);
+  };
+  const setPlay = on => { RV.playing = on; $('#rpplay', box).textContent = on ? '❚❚ Pause' : '▶ Play'; if (on) { if (RV.t >= tk.end) RV.t = tk.start; requestAnimationFrame(loop); } };
+  $('#rpplay', box).onclick = () => setPlay(!RV.playing);
+  scrub.oninput = () => { RV.t = tk.start + Number(scrub.value) / 1000 * span; frame(true); };
+  $('#rpspd', box).onchange = e => { RV.speed = Number(e.target.value); };
+  $('#rpfocus', box).onchange = e => { RV.focus = e.target.value; frame(true); };
+  $('#rpnames', box).onchange = e => { RV.names = e.target.checked; frame(true); };
+  $('#rpcones', box).onchange = e => { RV.cones = e.target.checked; frame(true); };
+  $$('[data-rd]', box).forEach(b => b.onclick = () => { RV.round = Number(b.dataset.rd); RV.t = 0; RV.playing = false; rpViewerTab(box, A, ctx); });
+  $$('[data-kt]', box).forEach(b => b.onclick = () => { RV.t = Math.max(tk.start, Number(b.dataset.kt) - 2500); setPlay(false); frame(true); });
+  frame(true);
+  if (RV.playing) requestAnimationFrame(loop);
+}
+function rpNotesBox(box, A, ctx, now, jump) {
+  const mine = ctx.notes.filter(n => n.round === RV.round);
+  const all = ctx.notes;
+  box.innerHTML = '<h3 style="margin:0 0 6px">Notes <span class="small muted">' + all.length + ' in this match</span></h3>' +
+    '<form id="rpnf" class="rp-nf"><select name="kind">' + Object.entries(VNOTE_KINDS).map(([k, v]) => '<option value="' + k + '">' + esc(v[1]) + '</option>').join('') + '</select>' +
+      '<input name="body" maxlength="1000" placeholder="What should we see here?" class="grow" required><button class="btn small">Add at <span id="rpnat">' + fmtMs(now()) + '</span></button></form>' +
+    (mine.length ? mine.map(n => '<div class="rp-note"><button class="linkish" data-nt="' + n.ms + '">' + VNOTE_KINDS[n.kind][0] + ' ' + fmtMs(n.ms) + '</button> <span>' + esc(n.body) + '</span>' +
+      (n.user_id === S.me.id || isStaff() ? ' <button class="linkish small muted" data-ndel="' + n.id + '">Delete</button>' : '') + '</div>').join('') : '<p class="small muted" style="margin:6px 0 0">No notes on this round yet. Pause where something happens and add one.</p>') +
+    (all.length > mine.length ? '<p class="small muted" style="margin:8px 0 0">Other rounds with notes: ' + Array.from(new Set(all.filter(n => n.round !== RV.round).map(n => n.round))).sort((a, b) => a - b).map(r => '<button class="linkish" data-nr="' + r + '">R' + (r + 1) + '</button>').join(' ') + '</p>' : '');
+  const at = $('#rpnat', box); const iv = setInterval(() => { if (!document.body.contains(at)) return clearInterval(iv); at.textContent = fmtMs(now()); }, 400);
+  $('#rpnf', box).onsubmit = async e => { e.preventDefault(); const f = e.target;
+    const row = { replay_id: ctx.row.id, team_id: S.me.team_id, round: RV.round, ms: Math.round(now()), kind: f.kind.value, body: f.body.value.trim() };
+    const { data, error } = await sb.from('replay_notes').insert([row]).select('*').single();
+    if (error) { toast(error.message); return; }
+    ctx.notes.push(data || Object.assign({ id: Date.now(), user_id: S.me.id }, row)); ctx.notes.sort((a, b) => a.round - b.round || a.ms - b.ms);
+    toast('Note added'); rpNotesBox(box, A, ctx, now, jump); };
+  $$('[data-nt]', box).forEach(b => b.onclick = () => jump(Number(b.dataset.nt)));
+  $$('[data-nr]', box).forEach(b => b.onclick = () => { RV.round = Number(b.dataset.nr); RV.t = 0; const host = box.closest('#rvbody'); if (host) rpViewerTab(host, A, ctx); });
+  $$('[data-ndel]', box).forEach(b => b.onclick = async () => { const nid = Number(b.dataset.ndel); const { error } = await sb.from('replay_notes').delete().eq('id', nid); if (error) { toast(error.message); return; } ctx.notes = ctx.notes.filter(n => n.id !== nid); rpNotesBox(box, A, ctx, now, jump); });
+}
+
 // expose pure helpers for tests
-window.__TEAMHUB__ = { goalValue: goalValue, tryAvg: tryAvg, compStats: compStats, lineChart: lineChart, teamAnalytics: teamAnalytics, playerAnalytics: playerAnalytics, buildInsights: buildInsights, makePracticePlan: makePracticePlan, metricValue: metricValue, md: md, planImport: planImport, mergeWork: mergeWork, coerce: coerce, compAnalysis: compAnalysis, calcStreak: calcStreak, parseCSV: parseCSV, TABLES: TABLES, normName: normName };
+window.__TEAMHUB__ = { vrfMatchId: vrfMatchId, rpAnalyze: rpAnalyze, goalValue: goalValue, tryAvg: tryAvg, compStats: compStats, lineChart: lineChart, teamAnalytics: teamAnalytics, playerAnalytics: playerAnalytics, buildInsights: buildInsights, makePracticePlan: makePracticePlan, metricValue: metricValue, md: md, planImport: planImport, mergeWork: mergeWork, coerce: coerce, compAnalysis: compAnalysis, calcStreak: calcStreak, parseCSV: parseCSV, TABLES: TABLES, normName: normName };
 
 if (!window.__TEAMHUB_NO_BOOT__) boot();
 })();
+
