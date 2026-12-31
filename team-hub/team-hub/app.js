@@ -1723,7 +1723,10 @@ COACH.team = async function (box) {
     '<div class="card stack" style="max-width:620px;margin-top:14px"><h2>Team details</h2><form id="tf" class="stack">' +
     '<label class="f"><span>Team name</span><input name="name" value="' + esc(t.name || '') + '" required minlength="2" maxlength="40"></label>' +
     '<label class="f"><span>Tag</span><input name="tag" value="' + esc(t.tag || '') + '" maxlength="6" style="max-width:120px;text-transform:uppercase"></label>' +
-    '<button class="btn">Save</button></form><p class="small muted">Only your team can see your team\'s data. Other teams using the app can\'t see it. The app owner can open any team to run and support the app.</p></div>';
+    '<button class="btn">Save</button></form><p class="small muted">Only your team can see your team\'s data. Other teams using the app can\'t see it. The app owner can open any team to run and support the app.</p></div>' +
+    ((t.owner_id === S.me.id || S.me.is_admin || (S.me.is_coach && (!S.me.staff_role || S.me.staff_role === 'Head coach' || S.me.staff_role === 'Team owner'))) ? '<div class="card stack" style="max-width:620px;margin-top:14px;border-color:rgba(255,70,85,.45)"><h2>Delete team</h2>' +
+      '<p class="small muted">If the team has broken up, you can delete it. This removes the team and <b>all of its data</b> (roster, stats, VOD reviews, check-ins, strats, schedule). Everyone on it goes back to the join screen and can join or start another team. This can\'t be undone.</p>' +
+      '<div><button class="btn danger" id="tdel">Delete this team</button></div></div>' : '');
   $('#cp1').onclick = async () => { try { await navigator.clipboard.writeText(link); toast('Link copied'); } catch (e) { $('#jl').select(); toast('Press Ctrl+C to copy'); } };
   $('#nc').onclick = async () => {
     if (!confirm('Make a new code? Anyone with the old code or link won\'t be able to join with it.')) return;
@@ -1734,6 +1737,14 @@ COACH.team = async function (box) {
     e.preventDefault();
     const { error } = await sb.from('teams').update({ name: e.target.name.value.trim(), tag: e.target.tag.value.trim().toUpperCase() || null }).eq('id', t.id);
     toast(error ? error.message : 'Saved'); if (!error) { await loadMe(); render(); }
+  };
+  if ($('#tdel', box)) $('#tdel', box).onclick = async () => {
+    const typed = prompt('Delete "' + t.name + '" and ALL its data? Everyone on the team is removed from it. This can\'t be undone.\n\nType the team name to confirm:');
+    if (typed == null) return;
+    if (typed.trim() !== t.name) { toast('Name didn\'t match. Nothing was deleted.'); return; }
+    const { error } = await sb.rpc('delete_my_team', { p_name: typed.trim() });
+    if (error) { toast(error.message); return; }
+    toast('Team deleted'); S.cache = {}; location.hash = '#/home'; start();
   };
 };
 
