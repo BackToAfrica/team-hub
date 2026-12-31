@@ -1,0 +1,26 @@
+[
+ {
+  "go": "file:///home/claude/teamapp-test/index.html?as=u-coach#/coach/members",
+  "wait": 3500
+ },
+ {
+  "js": "[document.querySelectorAll('[data-rlink]').length, [...(document.querySelector('[data-rlink]')||{options:[]}).options].map(o=>o.textContent).join('|'), document.querySelectorAll('[data-rriot]').length]",
+  "print": true
+ },
+ {
+  "js": "(()=>{const D=window.__MOCKDB__; const slot=(D.roster||[]).find(r=>!r.claimed_by); if(!slot) return 'no open slot'; slot.claimed_by='u-coach'; slot.claim_status='approved'; window.__slot=slot.ign||slot.name; return window.__slot})()",
+  "print": true
+ },
+ {
+  "js": "location.hash='#/team'",
+  "wait": 2500
+ },
+ {
+  "js": "document.querySelector('#main').innerText.includes(window.__slot)",
+  "print": true
+ },
+ {
+  "shot": "staffplay-members.png",
+  "full": true
+ }
+]

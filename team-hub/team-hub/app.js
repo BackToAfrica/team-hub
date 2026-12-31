@@ -754,7 +754,7 @@ async function teamPlayers() {
     if (p.rs && RANKS.includes(p.rs.rank)) { p.rank = p.rs.rank; p.rank_rr = p.rs.rank_rr; p.rankAuto = true; if (RANKS.includes(p.rs.peak_rank)) p.peak_rank = p.rs.peak_rank; }
   });
   const slotCoaches = out.filter(p => p.coachSlot);
-  return { slotCoaches: slotCoaches, players: out.filter(p => !p.coachSlot && !(p.user_id && staffIds.has(p.user_id))).sort((a, b) => (a.is_trial ? 1 : 0) - (b.is_trial ? 1 : 0) || String(a.name).localeCompare(String(b.name))), coaches: coaches };
+  return { slotCoaches: slotCoaches, players: out.filter(p => !p.coachSlot).sort((a, b) => (a.is_trial ? 1 : 0) - (b.is_trial ? 1 : 0) || String(a.name).localeCompare(String(b.name))), coaches: coaches };
 }
 async function kickPlayer(p, done) {
   if (!confirm('Kick ' + p.name + ' from ' + teamName() + '?\n\nThey lose access to the team and their roster spot is removed. Their past stats stay.')) return;
@@ -1844,6 +1844,8 @@ function memberCard(m, slot) {
 
 function rosterTable(roster, members) {
   const byId = new Map(members.map(m => [m.id, m]));
+  // accounts on the team with no roster slot yet, staff included (an owner or coach who also plays)
+  const free = members.filter(m => m.team_id === S.me.team_id && m.approved && !roster.some(r => r.claimed_by === m.id));
   const row = r => {
     const who = r.claimed_by ? byId.get(r.claimed_by) : null;
     const status = !r.claimed_by ? '<span class="pill">Open</span>' : r.claim_status === 'approved' ? '<span class="pill green">Linked</span>' : '<span class="pill yellow">Waiting for you</span>';
@@ -1855,7 +1857,8 @@ function rosterTable(roster, members) {
       '<td style="text-align:center"><input type="checkbox" data-f="is_trial"' + (r.is_trial ? ' checked' : '') + '></td>' +
       '<td><select data-f="status" style="min-width:96px">' + ['Active', 'Bench'].concat(r.status === 'Coach' ? ['Coach'] : []).map(x => '<option' + (x === (r.status || 'Active') ? ' selected' : '') + '>' + x + '</option>').join('') + '</select></td>' +
       '<td>' + (r.id ? status + (who ? '<div class="small muted">' + esc(nameOf(who)) + '</div>' : '') : '') + '</td>' +
-      '<td style="white-space:nowrap">' + (r.id ? '<button class="btn small ghost" data-rsave>Save</button> ' + (r.claimed_by ? '<button class="btn small ghost" data-runlink>Unlink</button> <button class="btn small danger" data-rkick>Kick</button>' : '<button class="btn small danger" data-rdel title="Delete slot">×</button>') : '<button class="btn small" data-rsave>Add</button>') + '</td></tr>';
+      '<td style="white-space:nowrap">' + (r.id && !r.claimed_by && free.length ? '<select data-rlink style="max-width:150px;margin-right:6px"><option value="">Link account…</option>' + free.map(m => '<option value="' + esc(m.id) + '">' + esc(nameOf(m)) + (m.is_coach || m.staff_role ? ' (' + esc(m.staff_role || 'Coach') + ')' : '') + '</option>').join('') + '</select>' : '') +
+        (r.id ? '<button class="btn small ghost" data-rsave>Save</button> ' + (r.claimed_by ? '<button class="btn small ghost" data-rriot title="Link this player\'s Riot account">Riot ID</button> <button class="btn small ghost" data-runlink>Unlink</button> <button class="btn small danger" data-rkick>Kick</button>' : '<button class="btn small danger" data-rdel title="Delete slot">×</button>') : '<button class="btn small" data-rsave>Add</button>') + '</td></tr>';
   };
   return '<div class="tablewrap"><table><thead><tr><th>In-game name</th><th>Discord username</th><th>Role</th><th>IGL</th><th>Trial</th><th>Roster</th><th>Status</th><th></th></tr></thead><tbody>' +
     roster.map(row).join('') + row({}) + '</tbody></table></div>';
@@ -1872,6 +1875,19 @@ function wireRoster(box, roster, refresh) {
     const res = id ? await sb.from('roster').update(v).eq('id', id) : await sb.from('roster').insert([v]);
     if (!res.error && id) { const r = roster.find(x => x.id === id); if (r && r.claimed_by) await sb.from('profiles').update({ ign: v.ign, role: v.role, is_igl: v.is_igl, is_trial: v.is_trial }).eq('id', r.claimed_by); }
     toast(res.error ? res.error.message : 'Saved'); S.cache = {}; refresh();
+  });
+  $$('[data-rlink]', box).forEach(s => s.onchange = async () => {
+    if (!s.value) return;
+    const id = Number(s.closest('tr').dataset.rid);
+    const { error } = await sb.rpc('link_roster_slot', { p_rid: id, p_user: s.value });
+    toast(error ? error.message : 'Linked. They now show as a player and keep any staff role.'); S.cache = {}; refresh();
+  });
+  $$('[data-rriot]', box).forEach(b => b.onclick = async () => {
+    const r = roster.find(x => x.id === Number(b.closest('tr').dataset.rid)); if (!r || !r.claimed_by) return;
+    const rid = (prompt('Riot ID for ' + (r.ign || r.name) + ' (Name#TAG):', '') || '').trim(); if (!rid) return;
+    b.disabled = true; b.textContent = 'Linking…';
+    try { const res = await riotCall({ action: 'link_for', user_id: r.claimed_by, riot_id: rid }); toast('Riot account linked' + (res.new_games ? ' · ' + res.new_games + ' games pulled' : '')); S.cache = {}; refresh(); }
+    catch (e) { toast(e.message); b.disabled = false; b.textContent = 'Riot ID'; }
   });
   $$('[data-runlink]', box).forEach(b => b.onclick = async () => {
     const id = Number(b.closest('tr').dataset.rid); const r = roster.find(x => x.id === id);
@@ -4987,6 +5003,11 @@ async function scrimLoopPanel(host, opts) {
 }
 const _homeLoop = PAGES.home;
 PAGES.home = async function (el) {
+  // A coach or owner who also plays: link them to the roster slot with their Discord name (players get this on sign-in)
+  if (isStaff() && S.me.discord && !S._staffAutoClaim) {
+    S._staffAutoClaim = true;
+    try { const { data } = await sb.rpc('auto_claim'); if (data === 'approved') S.cache = {}; } catch (e) { /* optional */ }
+  }
   await _homeLoop(el);
   if (S.route !== 'home' || !el.isConnected) return;
   await scrimLoopPanel(el, { after: $('.home-head', el) }).catch(err => console.warn('scrims', err));

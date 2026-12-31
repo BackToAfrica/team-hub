@@ -712,16 +712,26 @@ Deno.serve(async (req: Request) => {
     const body = await req.json().catch(() => ({}));
     const action = body?.action;
 
-    if (action === "link") {
+    if (action === "link" || action === "link_for") {
+      // link_for: team staff link a Riot account for someone on their team (e.g. an owner who also plays)
+      let target = uid;
+      if (action === "link_for") {
+        const { data: staff } = await userClient.rpc("is_staff");
+        if (staff !== true) return json({ error: "Only team staff can link someone else's Riot account." }, 403);
+        const { data: team } = await userClient.rpc("my_team");
+        const { data: who } = await admin.from("profiles").select("id, team_id").eq("id", String(body.user_id || "")).maybeSingle();
+        if (!who || !team || who.team_id !== team) return json({ error: "That player isn't on your team." }, 400);
+        target = who.id;
+      }
       const raw = String(body.riot_id || "").trim();
       const m = raw.match(/^(.{3,16})#([A-Za-z0-9]{2,5})$/);
       if (!m) return json({ error: "Enter your Riot ID as Name#TAG (for example Fear#NA1)." }, 400);
       const acc = await henrik(`/valorant/v2/account/${encodeURIComponent(m[1])}/${encodeURIComponent(m[2])}`);
       if (acc.notFound || !acc.body?.data?.puuid) return json({ error: "Riot couldn't find that Riot ID. Check the spelling and the tag." }, 404);
       const region = REGIONS.includes(String(acc.body.data.region || "").toLowerCase()) ? String(acc.body.data.region).toLowerCase() : (REGIONS.includes(body.region) ? body.region : "na");
-      const { error } = await admin.from("riot_links").upsert({ user_id: uid, riot_name: acc.body.data.name || m[1], riot_tag: acc.body.data.tag || m[2], region, puuid: acc.body.data.puuid, linked_at: new Date().toISOString(), synced_at: null }, { onConflict: "user_id" });
-      if (error) throw new Error(error.message);
-      const res = await syncUser(admin, uid, true);
+      const { error } = await admin.from("riot_links").upsert({ user_id: target, riot_name: acc.body.data.name || m[1], riot_tag: acc.body.data.tag || m[2], region, puuid: acc.body.data.puuid, linked_at: new Date().toISOString(), synced_at: null }, { onConflict: "user_id" });
+      if (error) throw new Error(error.message.includes("riot_links_puuid") ? "That Riot account is already linked to someone else in Team Hub." : error.message);
+      const res = await syncUser(admin, target, true);
       return json({ ok: true, ...res });
     }
     if (action === "sync") return json({ ok: true, ...(await syncUser(admin, uid, !!body.force)) });
