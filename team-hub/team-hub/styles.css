@@ -984,3 +984,11 @@ input,select,textarea { background:#0b1524; border:1px solid #2c405b; color:#f4f
  .home-hero h1 { font-size:2rem; }
  .home-grid .panel { padding:16px; }
 }
+
+/* Hub tabs: pages that share a menu item */
+.hubtabs { margin: 0 0 18px; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
+.hubtabs::-webkit-scrollbar { display: none; }
+.hubtabs a { white-space: nowrap; }
+.scrimloop .list > .item { padding: 11px 0; border-top: 1px solid var(--line); }
+.scrimloop .list > .item:first-child { border-top: 0; padding-top: 2px; }
+.scrimloop .tagchip input { display: none; }
