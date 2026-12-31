@@ -1264,20 +1264,22 @@ PAGES.reviews = async function (el) {
   const needsWork = rows.reduce((n, r) => n + workFor(r, work).filter(w => w.status !== 'Fixed').length, 0);
   const thisMonth = rows.filter(r => String(r.date || '').slice(0,7) === todayISO().slice(0,7)).length;
   el.innerHTML = '<div class="vod-workspace">' +
-    '<section class="vod-hero"><div class="vod-hero-copy"><div class="eyebrow">VIDEO INTELLIGENCE / TEAM REVIEW</div><h1>VOD workspace</h1><p>Bring a scrim or match recording into Team Hub, review key moments, and turn observations into player development work.</p><div class="vod-hero-actions">' + (isStaff() ? '<button class="btn" id="uploadvod">＋ Add a VOD</button><button class="btn ghost" id="addrev">Create review notes</button>' : '<span class="pill">Team review library</span>') + '</div></div><div class="vod-hero-art"><div class="vod-play">▶</div><span>REVIEW · LEARN · REPEAT</span></div></section>' +
+    '<section class="vod-hero"><div class="vod-hero-copy"><div class="eyebrow">VIDEO INTELLIGENCE / TEAM REVIEW</div><h1>VOD workspace</h1><p>Bring a scrim or match recording into Team Hub, review key moments, and turn observations into player development work.</p><div class="vod-hero-actions">' + (isStaff() ? '<button class="btn" id="uploadvod">＋ Add a VOD</button><button class="btn ghost" id="addrev">Create review notes</button>' : '<button class="btn" id="myvod">＋ Upload my VOD</button><span class="pill">Only you and your coaches see your uploads</span>') + '</div></div><div class="vod-hero-art"><div class="vod-play">▶</div><span>REVIEW · LEARN · REPEAT</span></div></section>' +
     '<div class="vod-provider-status"><div><div class="eyebrow">AI VIDEO ANALYSIS</div><b>TwelveLabs connection</b><span id="vod-provider-state">Not checked yet · API key stays server-side</span></div>' + (isStaff() ? '<button class="btn ghost small" id="checkvodprovider">Test connection</button>' : '') + '</div>' +
     '<div class="vod-overview"><div><b>' + rows.length + '</b><span>Videos in library</span></div><div><b>' + thisMonth + '</b><span>Added this month</span></div><div><b>' + needsWork + '</b><span>Open development items</span></div></div>' +
     '<div class="vod-content"><div class="vod-library-head"><div><div class="eyebrow">TEAM VIDEO LIBRARY</div><h2>Review library</h2><p class="muted small">' + (isStaff() ? 'Filter your team&#39;s scrims, official matches, and pro reference VODs.' : 'Watch the VODs your coaches have shared, with timestamps and player notes.') + '</p></div><div class="tabs"><a href="#/reviews" class="' + (!f ? 'active' : '') + '">All videos</a><a href="#/reviews/0/ours" class="' + (f === 'ours' ? 'active' : '') + '">Our team</a><a href="#/reviews/0/pro" class="' + (f === 'pro' ? 'active' : '') + '">Reference VODs</a></div></div>' +
     (filt.length ? '<div class="vgrid">' + filt.map(r => { const vi = videoInfo(r.vod); const n = workFor(r, work).filter(w => w.status !== 'Fixed').length;
       return '<a class="vcard" href="#/reviews/' + r.id + '">' + thumbHtml(vi) + '<div class="vb"><div class="t">' + esc(r.title || 'VOD review') + '</div>' +
         '<div class="row small" style="gap:6px;margin-top:6px">' + (r.date ? '<span class="muted">' + fmtDate(r.date) + '</span>' : '') + (r.opponent ? '<span class="muted">vs ' + esc(r.opponent) + '</span>' : '') + (r.type ? '<span class="pill">' + esc(r.type) + '</span>' : '') + (r.map ? '<span class="pill">' + esc(r.map) + '</span>' : '') + (r.score ? '<span class="pill green">' + esc(r.score) + '</span>' : '') +
-        (isStaff() ? '<span class="pill ' + (r.published ? 'green' : '') + '">' + (r.published ? 'Shared with players' : 'Coach only') + '</span>' : '') +
+        (isStaff() ? '<span class="pill ' + (r.published ? 'green' : '') + '">' + (r.published ? 'Shared with players' : r.owner_id && r.owner_id !== S.me.id ? 'Player upload' : 'Coach only') + '</span>' : r.owner_id === S.me.id && !r.published ? '<span class="pill">My VOD · private</span>' : '') +
         (n ? '<span class="pill red">' + n + ' to work on</span>' : '') + '</div></div></a>'; }).join('') + '</div>'
-      : '<div class="vod-empty"><div class="vod-empty-icon">▶</div><h3>' + (isStaff() ? 'Your video library starts here' : 'No shared VOD reviews yet') + '</h3><p>' + (isStaff() ? 'Paste a YouTube, Twitch, or direct video link. Team Hub will create a review room so your staff can add notes, timestamps, and player action items.' : 'Your coaches have not shared a VOD review with the team yet. Shared videos, timestamps, and player notes will appear here.') + '</p>' + (isStaff() ? '<button class="btn" id="uploadvod-empty">Add your first VOD</button>' : '') + '</div>') +
+      : '<div class="vod-empty"><div class="vod-empty-icon">▶</div><h3>' + (isStaff() ? 'Your video library starts here' : 'No shared VOD reviews yet') + '</h3><p>' + (isStaff() ? 'Paste a YouTube, Twitch, or direct video link. Team Hub will create a review room so your staff can add notes, timestamps, and player action items.' : 'Upload a recording of your own game to watch it here and save notes at the moments that matter. VODs your coaches share will show up here too.') + '</p>' + (isStaff() ? '<button class="btn" id="uploadvod-empty">Add your first VOD</button>' : '<button class="btn" id="myvod-empty">Upload my first VOD</button>') + '</div>') +
     '</div></div>';
   const launch = () => vodUploadModal();
   if ($('#uploadvod')) $('#uploadvod').onclick = launch;
   if ($('#uploadvod-empty')) $('#uploadvod-empty').onclick = launch;
+  if ($('#myvod')) $('#myvod').onclick = playerVodModal;
+  if ($('#myvod-empty')) $('#myvod-empty').onclick = playerVodModal;
   if ($('#addrev')) $('#addrev').onclick = () => editRow('reviews', null, () => { S.cache = {}; render(); });
   if ($('#checkvodprovider')) $('#checkvodprovider').onclick = async () => {
     const btn = $('#checkvodprovider'), state = $('#vod-provider-state');
@@ -1343,7 +1345,7 @@ function vodUploadModal() {
         try {
           submit.textContent = 'Uploading video…';
           const cleanName = file.name.replace(/[^a-zA-Z0-9._-]+/g, '_').slice(-140) || 'match-vod.mp4';
-          const storagePath = String(S.me.team_id) + '/' + Date.now() + '-' + cleanName;
+          const storagePath = String(S.me.team_id) + '/' + S.me.id + '/' + Date.now() + '-' + cleanName;
           const progress = $('#vod-upload-progress', form);
           await uploadVodFile(file, storagePath, percent => {
             if (progress) progress.textContent = 'Uploading securely… ' + percent + '%';
@@ -1351,17 +1353,28 @@ function vodUploadModal() {
           });
           if (progress) progress.textContent = 'Upload complete · starting AI analysis…';
           submit.textContent = 'Starting AI match analysis…';
-          const { data, error } = await sb.functions.invoke('youtube-vod-ingest', { body: {
-            action: 'ingest_upload', storage_path: storagePath, file_name: file.name,
-            file_size: file.size, type: form.type.value, pov: form.pov.value.trim(),
-            our_team_name: form.our_team_name.value.trim()
-          }});
-          if (error) throw error;
-          if (!data || !data.ok) throw new Error(data?.error || 'The VOD analysis could not be started.');
+          let data = null, aiErr = null;
+          try {
+            const res = await sb.functions.invoke('youtube-vod-ingest', { body: {
+              action: 'ingest_upload', storage_path: storagePath, file_name: file.name,
+              file_size: file.size, type: form.type.value, pov: form.pov.value.trim(),
+              our_team_name: form.our_team_name.value.trim()
+            }});
+            data = res.data;
+            if (res.error) aiErr = res.error.message || 'AI analysis unavailable';
+            else if (!data || !data.ok) aiErr = data?.error || 'AI analysis unavailable';
+          } catch (er) { aiErr = er.message || 'AI analysis unavailable'; }
+          let reviewId = data && data.review_id;
+          if (!reviewId) {
+            // AI couldn't start: still keep the video so it can be watched and noted
+            const add = await sb.rpc('add_my_vod', { p_path: storagePath, p_title: file.name.replace(/\.[^.]+$/, ''), p_type: form.type.value, p_map: null, p_date: null, p_pov: form.pov.value.trim() || null, p_opponent: null });
+            if (add.error) throw add.error;
+            reviewId = add.data;
+          }
           S.cache = {};
           closeModal();
-          toast('VOD uploaded · AI is extracting match details');
-          location.hash = '#/reviews/' + data.review_id;
+          toast(aiErr ? 'VOD uploaded. AI analysis didn\'t run (' + aiErr + '), but you can watch it and add notes.' : 'VOD uploaded · AI is extracting match details', aiErr ? 9000 : undefined);
+          location.hash = '#/reviews/' + reviewId;
           render();
         } catch (err) {
           submit.disabled = false; submit.textContent = 'Upload & analyze VOD';
@@ -1369,6 +1382,80 @@ function vodUploadModal() {
         }
       };
     });
+}
+
+function playerVodModal() {
+  if (!S.me || !S.me.team_id || !S.me.approved) { toast('Join your team before uploading VODs'); return; }
+  openModal('<div class="vod-upload-modal"><div class="eyebrow">MY VODS</div><h2>Upload a VOD</h2><p class="muted small">Upload a recording of your game to watch it here and save notes at the exact moments that matter. Only you and your coaches can see it.</p><form id="myvodf" class="stack">' +
+    '<label class="f"><span>Video file *</span><input type="file" name="video" accept="video/mp4,video/quicktime,video/webm,video/x-matroska,.mp4,.mov,.webm,.mkv" required></label>' +
+    '<div class="vod-provider-hint">MP4 plays best in every browser · Max 2 GB. Keep this window open until the upload finishes.</div>' +
+    '<label class="f"><span>Title</span><input name="title" maxlength="120" placeholder="e.g. Ascent ranked: retakes on B"></label>' +
+    '<div class="vod-form-grid"><label class="f"><span>Type</span><select name="type"><option>Ranked</option><option>Scrim</option><option>Official match</option><option>Practice</option></select></label><label class="f"><span>Map</span><input name="map" maxlength="40" placeholder="Ascent"></label></div>' +
+    '<div class="vod-form-grid"><label class="f"><span>Date played</span><input type="date" name="date" value="' + todayISO() + '"></label><label class="f"><span>Opponent (optional)</span><input name="opponent" maxlength="80"></label></div>' +
+    '<div id="myvodprog" class="small muted" aria-live="polite" style="min-height:18px"></div>' +
+    '<div class="row"><button class="btn" type="submit">Upload VOD</button><button class="btn ghost" type="button" data-close>Cancel</button></div></form></div>', m => {
+    $('#myvodf', m).onsubmit = async e => {
+      e.preventDefault();
+      const form = e.target, file = form.video.files && form.video.files[0];
+      if (!file) { toast('Choose a video file first'); return; }
+      if (file.size > 2147483648) { toast('Videos must be 2 GB or smaller'); return; }
+      if (!file.type.startsWith('video/') && !/\.(mp4|mov|webm|mkv)$/i.test(file.name)) { toast('Choose a video file (MP4, MOV, WebM or MKV)'); return; }
+      const submit = $('button[type="submit"]', form), prog = $('#myvodprog', form);
+      submit.disabled = true;
+      try {
+        const cleanName = file.name.replace(/[^a-zA-Z0-9._-]+/g, '_').slice(-140) || 'my-vod.mp4';
+        const path = String(S.me.team_id) + '/' + S.me.id + '/' + Date.now() + '-' + cleanName;
+        await uploadVodFile(file, path, pct => { prog.textContent = 'Uploading… ' + pct + '%'; submit.textContent = 'Uploading… ' + pct + '%'; });
+        prog.textContent = 'Saving…';
+        const { data, error } = await sb.rpc('add_my_vod', { p_path: path, p_title: form.title.value.trim() || file.name.replace(/\.[^.]+$/, ''), p_type: form.type.value, p_map: form.map.value.trim() || null, p_date: form.date.value || null, p_pov: S.me.ign || nameOf(S.me), p_opponent: form.opponent.value.trim() || null });
+        if (error) throw error;
+        S.cache = {}; closeModal(); toast('VOD uploaded. Press play and add notes as you watch.');
+        location.hash = '#/reviews/' + data; render();
+      } catch (err) {
+        submit.disabled = false; submit.textContent = 'Upload VOD'; prog.textContent = '';
+        toast('Couldn\'t upload: ' + (err.message || 'Unknown error'), 8000);
+      }
+    };
+  });
+}
+
+// Timestamped notes on a VOD: private to the writer and team staff.
+const VNOTE_KINDS = { good: ['✅', 'Keep doing'], bad: ['❌', 'Don\'t do this'], note: ['📝', 'Note'] };
+async function vodNotesPanel(el, r, seek) {
+  const host = $('.ncol', el); if (!host) return;
+  const box = document.createElement('div'); host.prepend(box);
+  const nowSec = () => { const v = $('#vodfile', el); if (v && !isNaN(v.currentTime)) return v.currentTime; return ytNow(); };
+  const names = new Map();
+  if (isStaff()) { try { const { data } = await sb.from('profiles').select('*').eq('team_id', S.me.team_id); (data || []).forEach(p => names.set(p.id, nameOf(p))); } catch (e) { /* names are optional */ } }
+  let kind = 'note';
+  const load = async () => {
+    const { data, error } = await sb.from('vod_notes').select('*').eq('review_id', r.id).order('t', { ascending: true });
+    if (error) { box.innerHTML = panel('My timestamped notes', '', '<p class="small muted" style="margin:0">Couldn\'t load notes: ' + esc(error.message) + '</p>'); return; }
+    const rows = data || [], mine = rows.filter(n => n.user_id === S.me.id), others = rows.filter(n => n.user_id !== S.me.id);
+    const line = n => '<div class="row small" style="gap:8px;align-items:baseline;flex-wrap:nowrap;padding:7px 0;border-top:1px solid var(--line)">' +
+      '<button type="button" class="linkbtn" data-nseek="' + n.t + '" title="Jump to this moment">' + fmtTs(n.t) + '</button>' +
+      '<span title="' + esc(VNOTE_KINDS[n.kind][1]) + '">' + VNOTE_KINDS[n.kind][0] + '</span><span class="grow" style="white-space:pre-wrap">' + esc(n.note) + '</span>' +
+      (n.user_id !== S.me.id ? '<span class="muted">' + esc(names.get(n.user_id) || 'Player') + '</span>' : '<button type="button" class="linkbtn danger-t" data-ndel="' + n.id + '" title="Delete note">✕</button>') + '</div>';
+    box.innerHTML = panel('My timestamped notes', '<span class="small muted">' + (isStaff() ? 'Your notes are private to you' : 'Only you and your coaches see these') + '</span>',
+      '<div class="row" style="gap:4px;flex-wrap:wrap;margin-bottom:6px">' + Object.keys(VNOTE_KINDS).map(k => '<button type="button" class="tagchip' + (k === kind ? ' on' : '') + '" data-nkind="' + k + '">' + VNOTE_KINDS[k][0] + ' ' + esc(VNOTE_KINDS[k][1]) + '</button>').join('') + '</div>' +
+      '<form id="nform" class="row" style="gap:6px;flex-wrap:wrap"><input id="ntime" placeholder="mm:ss (blank = now)" style="max-width:150px"><input id="ntext" class="grow" maxlength="1000" placeholder="What happened, and what should you do?" required><button class="btn small">Save note</button></form>' +
+      '<p class="small muted" style="margin:6px 0 0">Pause where something happens and press Save note: it saves the exact time. Click a time to jump back to it.</p>' +
+      (mine.length ? '<div style="margin-top:8px">' + mine.map(line).join('') + '</div>' : '<p class="small muted" style="margin:10px 0 0">No notes yet.</p>') +
+      (isStaff() && others.length ? '<h4 style="margin:14px 0 4px">Players\' notes</h4><div>' + others.map(line).join('') + '</div>' : ''));
+    $$('[data-nkind]', box).forEach(b => b.onclick = () => { kind = b.dataset.nkind; $$('[data-nkind]', box).forEach(x => x.classList.toggle('on', x === b)); });
+    $$('[data-nseek]', box).forEach(b => b.onclick = () => seek(Number(b.dataset.nseek)));
+    $$('[data-ndel]', box).forEach(b => b.onclick = async () => { if (!confirm('Delete this note?')) return; const { error: e1 } = await sb.from('vod_notes').delete().eq('id', Number(b.dataset.ndel)); if (e1) toast(e1.message); load(); });
+    $('#nform', box).onsubmit = async e => {
+      e.preventDefault();
+      const typed = $('#ntime', box).value.trim(); const t = typed ? tsToSec(typed) : nowSec();
+      if (t == null || isNaN(t)) { toast('Play the video, or type the time (mm:ss)'); return; }
+      const note = $('#ntext', box).value.trim(); if (!note) return;
+      const { error: e2 } = await sb.from('vod_notes').insert([{ review_id: r.id, t: Math.round(t), kind, note }]);
+      if (e2) { toast('Couldn\'t save the note: ' + e2.message); return; }
+      toast('Note saved at ' + fmtTs(Math.round(t))); load();
+    };
+  };
+  await load();
 }
 
 async function reviewDetail(el, r, work) {
@@ -1391,7 +1478,7 @@ async function reviewDetail(el, r, work) {
     '<div class="row small" style="gap:6px">' + (r.date ? '<span class="muted">' + fmtDate(r.date) + '</span>' : '') + (r.type ? '<span class="pill">' + esc(r.type) + '</span>' : '') + (r.map ? '<span class="pill">' + esc(r.map) + '</span>' : '') +
     (r.pov ? '<span class="pill">POV: ' + esc(r.pov) + '</span>' : '') + (r.score ? '<span class="pill green">Final score: ' + esc(r.score) + '</span>' : '') + (r.match_result ? '<span class="pill">' + esc(r.match_result) + '</span>' : '') + (r.whose ? '<span class="pill ' + (isOurs(r) ? 'green' : '') + '">' + esc(r.whose) + '</span>' : '') + '</div></div>' +
     '<div class="row">' + (vi ? '<a class="btn small ghost" href="' + esc(vi.url) + '" target="_blank" rel="noopener">Open on ' + (vi.kind === 'tw' ? 'Twitch' : vi.kind === 'yt' ? 'YouTube' : 'site') + '</a>' : '') +
-    (isStaff() && r.link ? linkHtml(r.link, 'Full review (coach)').replace('<a ', '<a class="btn small ghost" ') : '') + (isStaff() ? '<button class="btn small ' + (r.published ? 'ghost' : '') + '" id="togglepublish">' + (r.published ? 'Unshare from players' : 'Share with players') + '</button><button class="btn small ghost" id="editrev">Edit</button>' : '') + (canEdit('reviews') ? '<button class="btn small ghost danger-t" id="delrev">Delete</button>' : '') + '</div></div>' +
+    (isStaff() && r.link ? linkHtml(r.link, 'Full review (coach)').replace('<a ', '<a class="btn small ghost" ') : '') + (isStaff() ? '<button class="btn small ' + (r.published ? 'ghost' : '') + '" id="togglepublish">' + (r.published ? 'Unshare from players' : 'Share with players') + '</button><button class="btn small ghost" id="editrev">Edit</button>' : '') + (canEdit('reviews') ? '<button class="btn small ghost danger-t" id="delrev">Delete</button>' : !isStaff() && r.owner_id === S.me.id ? '<button class="btn small ghost danger-t" id="delmyvod">Delete my VOD</button>' : '') + '</div></div>' +
     (vodJob ? panel('AI match analysis', '<span class="pill">' + esc(vodJob.status.replace(/_/g, ' ')) + '</span>', '<div class="vod-job-progress"><div class="vod-job-track"><i style="width:' + Math.max(0, Math.min(100, Number(vodJob.progress) || 0)) + '%"></i></div><div class="row small" style="justify-content:space-between"><span>' + esc(String(vodJob.stage || 'Queued').replace(/_/g, ' ')) + '</span><b>' + Math.max(0, Math.min(100, Number(vodJob.progress) || 0)) + '%</b></div>' + (vodJob.source === 'upload' && vodJob.status !== 'completed' && vodJob.status !== 'failed' ? '<button class="btn small ghost" id="refreshvodanalysis">Check analysis status</button>' : '') + (vodJob.status === 'completed' ? '<p class="small muted">Metadata extraction is complete. Please verify the title, date, map, opponent, and final score before sharing this review.</p>' : '') + (vodJob.status === 'awaiting_media' ? '<p class="small muted">The YouTube link is registered, but YouTube share links cannot be analyzed as raw video files. Upload the recording file to extract match details.</p>' : '') + (vodJob.error_message ? '<p class="small" style="color:#ff858f">' + esc(vodJob.error_message) + '</p>' : '') + '</div>') : '') +
     '<div class="review-grid"><div class="vcol"><div class="player">' + (vi && vi.kind === 'file' ? '<video id="vodfile" controls playsinline preload="metadata" src="' + esc(vi.url) + '" style="width:100%;height:100%;max-height:72vh;background:#000"></video>' : canEmbed ? '<iframe id="vplayer" src="' + esc(embedSrc(vi, start)) + '" allow="autoplay; fullscreen; picture-in-picture" allowfullscreen></iframe>' : '<div class="noembed">' + (vi ? '<a class="btn" href="' + esc(vi.url) + '" target="_blank" rel="noopener">Watch the VOD</a>' : 'No video link on this review, or secure playback is unavailable.') + '</div>') + '</div>' +
       (start ? '<div class="small muted" style="margin-top:6px">Game starts at <button class="linkbtn" data-seek="' + start + '">' + fmtTs(start) + '</button></div>' : '') + '</div>' +
@@ -1427,6 +1514,14 @@ async function reviewDetail(el, r, work) {
   el.addEventListener('click', e => { const t = e.target.closest('[data-vodseek]'); if (t) { e.preventDefault(); seekTo(Number(t.dataset.vodseek)); } });
   if (isOurs(r) || isStaff()) reviewRoundsPanel(el, r, vi, seekTo).catch(err => console.warn('rounds', err));
   if (isStaff()) clipsPanel(el, r, seekTo).catch(err => console.warn('clips', err));
+  vodNotesPanel(el, r, seekTo).catch(err => console.warn('notes', err));
+  if ($('#delmyvod')) $('#delmyvod').onclick = async () => {
+    if (!confirm('Delete "' + (r.title || 'this VOD') + '" and your notes on it? This can\'t be undone.')) return;
+    const { data: path, error } = await sb.rpc('delete_my_vod', { p_id: r.id });
+    if (error) { toast(error.message); return; }
+    if (path) await sb.storage.from('team-vods').remove([path]).catch(() => null);
+    S.cache = {}; toast('VOD deleted'); location.hash = '#/reviews';
+  };
   if (S.clipSeek != null) { const t = S.clipSeek; S.clipSeek = null; setTimeout(() => seekTo(t), 400); }
   if (isStaff()) {
     // new Work on item tied to this review (shows on the Work on board right away)
