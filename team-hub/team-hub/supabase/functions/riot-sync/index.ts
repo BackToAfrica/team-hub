@@ -549,9 +549,10 @@ export async function sendReminders(admin: SupabaseClient) {
           if (h.remind_hour !== false && !s.reminded_hour_at && ms <= 75 * 60000) kind = "hour";
           else if (h.remind_day !== false && !s.reminded_day_at && ms <= 24 * 3600000 && ms > 3 * 3600000) kind = "day";
           if (!kind) continue;
+          const roll = await rsvpRollcall(admin, h.team_id, s.id);
           const embed = { title: `Scrim vs ${s.opponent || "TBD"}`, url: APP_URL + "#/schedule", color: kind === "hour" ? 0xff4655 : 0x5865f2,
             description: `<t:${unix}:F> (<t:${unix}:R>)`, fields: [s.maps ? { name: "Maps", value: String(s.maps).slice(0, 200), inline: true } : null, s.format ? { name: "Format", value: String(s.format).slice(0, 50), inline: true } : null,
-              s.notes ? { name: "Notes", value: String(s.notes).slice(0, 500) } : null].filter(Boolean) };
+              s.notes ? { name: "Notes", value: String(s.notes).slice(0, 500) } : null, roll].filter(Boolean) };
           const ok = await postDiscord(h, kind === "hour" ? "⏰ Scrim starts soon. Get on and warm up." : "📅 Scrim tomorrow.", embed);
           if (ok) { await admin.from("scrims").update(kind === "hour" ? { reminded_hour_at: new Date().toISOString(), reminded_day_at: s.reminded_day_at || new Date().toISOString() } : { reminded_day_at: new Date().toISOString() }).eq("id", s.id); sent++; }
         }
@@ -574,6 +575,25 @@ export async function sendReminders(admin: SupabaseClient) {
     } catch (_) { /* one team's bad webhook shouldn't stop the others */ }
   }
   return sent;
+}
+
+// Who said they're playing, and who still hasn't answered (players only, not staff).
+export async function rsvpRollcall(admin: SupabaseClient, teamId: number, scrimId: number) {
+  try {
+    const [{ data: members }, { data: rs }] = await Promise.all([
+      admin.from("profiles").select("id, ign, discord, display_name, is_coach, staff_role, approved").eq("team_id", teamId),
+      admin.from("scrim_rsvp").select("user_id, status").eq("scrim_id", scrimId)
+    ]);
+    const players = (members || []).filter((m: any) => m.approved && !m.is_coach && !m.staff_role);
+    if (!players.length) return null;
+    const by = new Map((rs || []).map((r: any) => [r.user_id, r.status]));
+    const nm = (m: any) => m.ign || m.display_name || (m.discord ? "@" + m.discord : "Player");
+    const inN = players.filter((m: any) => by.get(m.id) === "in").length, outL = players.filter((m: any) => by.get(m.id) === "out").map(nm);
+    const waiting = players.filter((m: any) => !by.has(m.id)).map(nm);
+    const lines = [`✅ ${inN} playing` + (outL.length ? ` · ❌ out: ${outL.join(", ")}` : "")];
+    if (waiting.length) lines.push(`⏳ Still to answer: ${waiting.join(", ")}. Open Team Hub and tap Playing or Can't.`);
+    return { name: "Roster", value: lines.join("\n").slice(0, 1000) };
+  } catch (_) { return null; }
 }
 
 // Monday summary of the last 7 days: results, attendance, check-ins, work-on, and the coming week's scrims.

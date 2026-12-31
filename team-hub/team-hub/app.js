@@ -12,9 +12,9 @@ const $$ = (sel, root) => Array.from((root || document).querySelectorAll(sel));
 function esc(s) {
   return String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 }
-function toast(msg) {
+function toast(msg, ms) {
   const t = $('#toast'); t.textContent = msg; t.classList.add('show');
-  clearTimeout(toast._t); toast._t = setTimeout(() => t.classList.remove('show'), 2600);
+  clearTimeout(toast._t); toast._t = setTimeout(() => t.classList.remove('show'), ms || 2600);
 }
 function todayISO() {
   const d = new Date(); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
@@ -234,6 +234,34 @@ function can(sec) {
 }
 
 // ------------------------------------------------------------------ boot
+// Where the sign-in is kept. Some browsers (privacy settings, cleaner extensions) block or wipe this site's saved data,
+// which used to drop the sign-in straight after Discord and loop back to "Sign in". Keep it in memory too, and fall back to
+// per-tab storage, so the player stays signed in; S.storageBlocked shows them how to fix their browser for next time.
+const AUTH_MEM = {};
+const authStorage = {
+  getItem(k) {
+    if (k in AUTH_MEM) return AUTH_MEM[k];
+    try { const v = localStorage.getItem(k); if (v != null) return v; } catch (e) {}
+    try { const v = sessionStorage.getItem(k); if (v != null) return v; } catch (e) {}
+    return null;
+  },
+  setItem(k, v) {
+    AUTH_MEM[k] = v;
+    let ok = false;
+    try { localStorage.setItem(k, v); ok = localStorage.getItem(k) === v; } catch (e) {}
+    if (!ok) { S.storageBlocked = true; try { sessionStorage.setItem(k, v); } catch (e) {} }
+  },
+  removeItem(k) {
+    delete AUTH_MEM[k];
+    try { localStorage.removeItem(k); } catch (e) {}
+    try { sessionStorage.removeItem(k); } catch (e) {}
+  }
+};
+function storageWarn() {
+  if (!S.storageBlocked || S.storageWarned) return;
+  S.storageWarned = true;
+  toast('Your browser is blocking this site from saving your sign-in, so you\'ll have to sign in again next time. In Chrome: click the icon left of the web address → Site settings → allow Cookies and site data (or turn off cleaner/privacy extensions for this site).', 12000);
+}
 async function boot() {
   if (!CFG.SUPABASE_URL || /PASTE_/.test(CFG.SUPABASE_URL) || !CFG.SUPABASE_ANON_KEY || /PASTE_/.test(CFG.SUPABASE_ANON_KEY)) {
     $('#app').innerHTML = '<div class="auth"><div class="card stack"><h1>' + esc(TEAM) + '</h1>' +
@@ -249,7 +277,7 @@ async function boot() {
   S.authReturn = { code: qs.get('code') || hs.get('access_token'), error: qs.get('error_description') || hs.get('error_description') || qs.get('error') || hs.get('error') };
   const jm = location.hash.match(/^#\/join\/([A-Za-z0-9]+)/);
   if (jm) { try { localStorage.setItem('th_join', jm[1].toUpperCase()); } catch (e) {} location.hash = '#/home'; }
-  sb = window.supabase.createClient(CFG.SUPABASE_URL, CFG.SUPABASE_ANON_KEY, { auth: { flowType: 'implicit', detectSessionInUrl: true, persistSession: true } });
+  sb = window.supabase.createClient(CFG.SUPABASE_URL, CFG.SUPABASE_ANON_KEY, { auth: { flowType: 'implicit', detectSessionInUrl: true, persistSession: true, storage: authStorage } });
   if (/^#\/t\//.test(location.hash)) { // public team page: no sign-in
     window.addEventListener('hashchange', () => { if (/^#\/t\//.test(location.hash)) renderPublic(); else location.reload(); });
     await renderPublic(); return;
@@ -303,6 +331,7 @@ async function start() {
   S.cache = {};
   S.route = (location.hash.slice(2) || 'home').split('/')[0];
   render();
+  storageWarn();
   // quietly refresh this player's Riot games once per visit (the server skips it if it ran in the last 5 minutes)
   if (S.me && S.me.team_id && !S.riotTried) { S.riotTried = true;
     sb.from('riot_links').select('user_id').eq('user_id', S.me.id).maybeSingle().then(({ data }) => { if (data) riotCall({ action: 'sync' }).then(r => { if (r && r.new_games) { S.cache = {}; } }).catch(() => {}); }).catch(() => {}); }
@@ -434,8 +463,36 @@ const NAV = [
   { r: 'aim', label: 'Aim tracker', sec: null, i: 'cross', g: 'Development' },
   { r: 'paths', label: 'Training path', sec: null, i: 'route', g: 'Development' },
   { r: 'streaks', label: 'Streaks & goals', sec: null, i: 'flag', g: 'Development' },
-  { r: 'notes', label: '1-on-1', sec: null, i: 'chat', g: 'Development' }
+  { r: 'notes', label: '1-on-1', sec: null, i: 'chat', g: 'Development' },
+  { r: 'attendance', label: 'Attendance', sec: null, i: 'check', g: 'Team', staff: true },
+  { r: 'agents', label: 'Agents', sec: null, i: 'shield', g: 'Development' },
 ];
+// The menu: each item is a hub; pages in the same hub share a tab strip at the top.
+const HUBS = [
+  { label: 'Home', i: 'home', g: 'Overview', pages: ['home'] },
+  { label: 'Team', i: 'users', g: 'Team', pages: ['team'] },
+  { label: 'Schedule', i: 'cal', g: 'Team', pages: ['schedule', 'attendance'] },
+  { label: 'VOD review', i: 'play', g: 'Get better', pages: ['reviews', 'clips', 'comms'] },
+  { label: 'Improve', i: 'target', g: 'Get better', pages: ['workon', 'practice', 'paths'] },
+  { label: 'Agents', i: 'shield', g: 'Get better', pages: ['agents'] },
+  { label: 'My stats', i: 'chart', g: 'Get better', pages: ['stats', 'games'] },
+  { label: 'My progress', i: 'flag', g: 'Get better', pages: ['checkin', 'streaks', 'goals', 'aim'] },
+  { label: '1-on-1', i: 'chat', g: 'Get better', pages: ['notes'] },
+  { label: 'Playbook', i: 'book', g: 'Prepare', pages: ['playbook', 'strats', 'lineups'] },
+  { label: 'Opponents', i: 'eye', g: 'Prepare', pages: ['prep', 'plans', 'scouting', 'veto', 'comps', 'live'] },
+  { label: 'Maps & analytics', i: 'map', g: 'Prepare', pages: ['maps', 'analytics', 'killmap'] }
+];
+const HUB_TAB = { reviews: 'VODs', clips: 'Clips', comms: 'Comms', workon: 'Work on', practice: 'Practice plan', paths: 'Skills', stats: 'Stats', games: 'My Riot games',
+  checkin: 'Check-ins', streaks: 'Streaks', goals: 'Season goals', aim: 'Aim', playbook: 'Plays & comms', strats: 'Strat board', lineups: 'Lineups',
+  prep: 'Overview', plans: 'Game plans', scouting: 'Scouting', veto: 'Veto', comps: 'Comps', live: 'Live match', maps: 'Map pool', analytics: 'Scrim analytics', killmap: 'Kill maps',
+  schedule: 'Availability', attendance: 'Attendance' };
+function hubPages(h) { return h.pages.filter(r => { const n = NAV.find(x => x.r === r); return n && navAllowed(n); }); }
+function hubOf(route) { return HUBS.find(h => h.pages.includes(route)) || null; }
+function hubTabsHtml(route) {
+  const h = hubOf(route); if (!h) return '';
+  const pages = hubPages(h); if (pages.length < 2) return '';
+  return '<nav class="tabs hubtabs" aria-label="' + esc(h.label) + '">' + pages.map(r => '<a href="#/' + r + '"' + (r === route ? ' class="active" aria-current="page"' : '') + '>' + esc(HUB_TAB[r] || (NAV.find(x => x.r === r) || {}).label || r) + '</a>').join('') + '</nav>';
+}
 function navAllowed(n) {
   if (n.staff && !isStaff()) return false; // coach tools: veto, analytics, VOD reviews
   if (!n.sec) return true;
@@ -443,18 +500,28 @@ function navAllowed(n) {
   return Array.isArray(n.sec) ? n.sec.some(can) : can(n.sec);
 }
 
+// One page view per page per hour per person, for the owner's Health page.
+function trackView(route) {
+  try {
+    const k = 'th_pv_' + route, now = Date.now(), last = Number(sessionStorage.getItem(k) || 0);
+    if (now - last < 3600000) return;
+    sessionStorage.setItem(k, String(now));
+    sb.from('page_views').insert([{ route: route }]).then(() => null, () => null);
+  } catch (e) { /* counting is optional */ }
+}
 function render() {
   const me = S.me;
   if (me && !me.team_id) { renderOnboard(); return; }
   if (!me || !me.approved) { renderPending(); return; }
   const items = NAV.filter(navAllowed);
-  if (!items.some(n => n.r === S.route) && S.route !== 'player' && !((S.route === 'coach' || S.route === 'explore' || S.route === 'report' || S.route === 'tryouts' || S.route === 'attendance' || S.route === 'finder') && isStaff()) && S.route !== 'card' && !((S.route === 'owner' || S.route === 'health') && me.is_admin) && S.route !== 'account') S.route = 'home';
+  if (!items.some(n => n.r === S.route) && S.route !== 'player' && !((S.route === 'coach' || S.route === 'explore' || S.route === 'report' || S.route === 'tryouts' || S.route === 'finder') && isStaff()) && S.route !== 'card' && !((S.route === 'owner' || S.route === 'health') && me.is_admin) && S.route !== 'account') S.route = 'home';
   const ownerView = me.is_admin && S.team && S.team.owner_id !== me.id;
   const link = (r, label, i) => '<a href="#/' + r + '" class="' + (S.route === r ? 'active' : '') + '">' + icon(i) + '<span>' + esc(label) + '</span></a>';
-  const groups = groupBy(items, 'g');
-  const navHtml = groups.map(([g, list]) => '<div class="nav-g">' + esc(g) + '</div>' + list.map(n => link(n.r, n.label, n.i)).join('')).join('') +
+  const hubLink = h => { const pages = hubPages(h); if (!pages.length) return ''; const on = pages.includes(S.route); const to = on ? S.route : pages[0];
+    return '<a href="#/' + to + '" class="' + (on ? 'active' : '') + '">' + icon(h.i) + '<span>' + esc(h.label) + '</span></a>'; };
+  const navHtml = groupBy(HUBS, 'g').map(([g, list]) => { const inner = list.map(hubLink).join(''); return inner ? '<div class="nav-g">' + esc(g) + '</div>' + inner : ''; }).join('') +
     (isStaff() || me.is_admin ? '<div class="nav-g">Manage</div>' : '') +
-    (isStaff() ? link('coach', me.is_coach ? 'Coach panel' : 'Staff panel', 'gear') + link('report', 'Weekly report', 'doc') + link('tryouts', 'Tryouts', 'users') + link('attendance', 'Attendance', 'check') + link('finder', 'Scrim finder', 'swap') + link('explore', 'Other teams', 'eye') : '') +
+    (isStaff() ? link('coach', me.is_coach ? 'Coach panel' : 'Staff panel', 'gear') + link('report', 'Weekly report', 'doc') + link('tryouts', 'Tryouts', 'users') : '') +
     (me.is_admin ? link('owner', 'All teams', 'globe') + link('health', 'Health', 'bolt') : '') + installLinkHtml();
   $('#app').innerHTML =
     '<div class="topbar"><button id="menubtn" aria-label="Menu">☰</button><span class="topbar-mark">TH</span><div class="topbar-title"><b>' + esc(teamName()) + '</b><span class="small muted">Competitive workspace</span></div><a class="topbar-profile" href="#/account">' + avatar(me, 30) + '<span>' + esc(firstName(me)) + '</span></a></div>' +
@@ -463,10 +530,11 @@ function render() {
     '<nav class="nav">' + navHtml + '</nav>' +
     '<a href="#/account" class="me' + (S.route === 'account' ? ' active' : '') + '">' + avatar(me, 34) + '<div class="grow"><div class="t">' + esc(nameOf(me)) + '</div><div class="small muted">' +
       esc([me.discord ? '@' + me.discord : '', isStaff() ? staffLabel(me) : me.role].filter(Boolean).join(' · ')) + '</div></div></a></aside>' +
-    '<main class="main" id="main"><div class="muted">Loading…</div></main></div>';
+    '<main class="main">' + hubTabsHtml(S.route) + '<div id="main"><div class="muted">Loading…</div></div></main></div>';
   $('#menubtn').onclick = () => $('#sidebar').classList.toggle('open');
   $$('#sidebar a').forEach(a => a.addEventListener('click', () => $('#sidebar').classList.remove('open')));
   window.scrollTo(0, 0);
+  trackView(S.route);
   const page = PAGES[S.route] || PAGES.home;
   const seq = S.renderSeq = (S.renderSeq || 0) + 1;
   Promise.resolve(page($('#main'))).catch(err => { if (seq !== S.renderSeq) return; /* a newer render replaced this page */ $('#main').innerHTML = '<div class="card error">Something went wrong: ' + esc(err.message || err) + '</div>'; console.error(err); logError('[' + S.route + '] ' + (err.message || err), err && err.stack); });
@@ -851,12 +919,14 @@ PAGES.home = async function (el) {
   const anns = ann.slice().sort((a, b) => (b.pinned ? 1 : 0) - (a.pinned ? 1 : 0) || String(b.created_at).localeCompare(String(a.created_at)))
     .filter(a => { const k = (a.title || '') + '|' + (a.body || ''); if (seen.has(k)) return false; seen.add(k); return true; });
 
-  const hero = '<div class="hero"><div class="grow"><div class="eyebrow">' + esc(teamName()) + (S.team && S.team.tag && S.team.tag.toLowerCase() !== teamName().toLowerCase() ? ' · ' + esc(S.team.tag) : '') + '</div>' +
-    '<h1>Welcome to the team, ' + esc(firstName(me)) + '!</h1><p>' +
+  const hr = new Date().getHours(), greet = hr < 5 ? 'Late session' : hr < 12 ? 'Good morning' : hr < 18 ? 'Good afternoon' : 'Good evening';
+  const hstat = (v, l) => '<div><b>' + esc(String(v)) + '</b><span>' + esc(l) + '</span></div>';
+  const hero = '<header class="home-head"><div class="grow"><div class="home-date">' + esc(new Date().toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' })) + ' · ' + esc(teamName()) + '</div>' +
+    '<h1>' + greet + ', ' + esc(firstName(me)) + '</h1><p>' +
     (coach ? (joined.length ? doneCount + ' of ' + joined.length + ' players have checked in today.' : 'Add your players and send them the invite link to get started.')
       : doneToday ? 'Today\'s check-in is done — nice work. Keep the streak going.' : 'Start with today\'s check-in below. It takes about 30 seconds.') + '</p></div>' +
-    '<div class="hero-stats">' + (doCheckin ? statLine(streak, streak === 1 ? 'day streak' : 'day streak') : '') + statLine(players.length, 'players') +
-    (coach ? statLine(joined.length ? Math.round(doneCount / joined.length * 100) + '%' : '–', 'checked in today') : '') + '</div></div>';
+    '<div class="home-stats">' + (doCheckin ? hstat(streak, 'day streak') : '') + hstat(players.length, 'players') +
+    (coach ? hstat(joined.length ? Math.round(doneCount / joined.length * 100) + '%' : '–', 'checked in today') : '') + '</div></header>';
 
   // coach: today's check-ins
   let coachHtml = '';
@@ -941,8 +1011,7 @@ PAGES.home = async function (el) {
       '</div></section>';
   }
   const ciHtml = doCheckin ? panel('Today\'s check-in', '<span class="muted small">' + new Date().toLocaleDateString(undefined, { weekday: 'long', month: 'short', day: 'numeric' }) + '</span>', '<div id="ci-box"><p class="muted">Loading…</p></div>', 'ci-panel') : '';
-  el.innerHTML = '<div class="home-dashboard"><div class="home-topline"><div><div class="eyebrow">TEAM OPERATIONS / OVERVIEW</div><div class="home-date">' + new Date().toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' }) + '</div></div><div class="home-live"><span></span> TEAM SPACE ACTIVE</div></div>' +
-    hero.replace('class="hero"', 'class="hero home-hero"') + performanceHtml +
+  el.innerHTML = '<div class="home-dashboard">' + hero + performanceHtml +
     '<div class="home-section-label"><span>YOUR TEAM WORKSPACE</span><i></i></div>' +
     (coach ? coachOpsHtml : playerGrowthHtml) + '<div class="home-grid"><div class="col">' + (coach ? focusHtml : '') + coachHtml + ciHtml + '</div><div class="col">' + schedHtml + (coach ? '' : focusHtml) + '<div id="home-onboard"></div><div id="home-goals"></div><div id="home-practice"></div>' + annHtml + statsHtml + rosterHtml + '</div></div></div>';
   homePractice($('#home-practice', el)).catch(() => {});
@@ -1264,20 +1333,22 @@ PAGES.reviews = async function (el) {
   const needsWork = rows.reduce((n, r) => n + workFor(r, work).filter(w => w.status !== 'Fixed').length, 0);
   const thisMonth = rows.filter(r => String(r.date || '').slice(0,7) === todayISO().slice(0,7)).length;
   el.innerHTML = '<div class="vod-workspace">' +
-    '<section class="vod-hero"><div class="vod-hero-copy"><div class="eyebrow">VIDEO INTELLIGENCE / TEAM REVIEW</div><h1>VOD workspace</h1><p>Bring a scrim or match recording into Team Hub, review key moments, and turn observations into player development work.</p><div class="vod-hero-actions">' + (isStaff() ? '<button class="btn" id="uploadvod">＋ Add a VOD</button><button class="btn ghost" id="addrev">Create review notes</button>' : '<span class="pill">Team review library</span>') + '</div></div><div class="vod-hero-art"><div class="vod-play">▶</div><span>REVIEW · LEARN · REPEAT</span></div></section>' +
+    '<section class="vod-hero"><div class="vod-hero-copy"><div class="eyebrow">VIDEO INTELLIGENCE / TEAM REVIEW</div><h1>VOD workspace</h1><p>Bring a scrim or match recording into Team Hub, review key moments, and turn observations into player development work.</p><div class="vod-hero-actions">' + (isStaff() ? '<button class="btn" id="uploadvod">＋ Add a VOD</button><button class="btn ghost" id="addrev">Create review notes</button>' : '<button class="btn" id="myvod">＋ Upload my VOD</button><span class="pill">Only you and your coaches see your uploads</span>') + '</div></div><div class="vod-hero-art"><div class="vod-play">▶</div><span>REVIEW · LEARN · REPEAT</span></div></section>' +
     '<div class="vod-provider-status"><div><div class="eyebrow">AI VIDEO ANALYSIS</div><b>TwelveLabs connection</b><span id="vod-provider-state">Not checked yet · API key stays server-side</span></div>' + (isStaff() ? '<button class="btn ghost small" id="checkvodprovider">Test connection</button>' : '') + '</div>' +
     '<div class="vod-overview"><div><b>' + rows.length + '</b><span>Videos in library</span></div><div><b>' + thisMonth + '</b><span>Added this month</span></div><div><b>' + needsWork + '</b><span>Open development items</span></div></div>' +
     '<div class="vod-content"><div class="vod-library-head"><div><div class="eyebrow">TEAM VIDEO LIBRARY</div><h2>Review library</h2><p class="muted small">' + (isStaff() ? 'Filter your team&#39;s scrims, official matches, and pro reference VODs.' : 'Watch the VODs your coaches have shared, with timestamps and player notes.') + '</p></div><div class="tabs"><a href="#/reviews" class="' + (!f ? 'active' : '') + '">All videos</a><a href="#/reviews/0/ours" class="' + (f === 'ours' ? 'active' : '') + '">Our team</a><a href="#/reviews/0/pro" class="' + (f === 'pro' ? 'active' : '') + '">Reference VODs</a></div></div>' +
     (filt.length ? '<div class="vgrid">' + filt.map(r => { const vi = videoInfo(r.vod); const n = workFor(r, work).filter(w => w.status !== 'Fixed').length;
       return '<a class="vcard" href="#/reviews/' + r.id + '">' + thumbHtml(vi) + '<div class="vb"><div class="t">' + esc(r.title || 'VOD review') + '</div>' +
         '<div class="row small" style="gap:6px;margin-top:6px">' + (r.date ? '<span class="muted">' + fmtDate(r.date) + '</span>' : '') + (r.opponent ? '<span class="muted">vs ' + esc(r.opponent) + '</span>' : '') + (r.type ? '<span class="pill">' + esc(r.type) + '</span>' : '') + (r.map ? '<span class="pill">' + esc(r.map) + '</span>' : '') + (r.score ? '<span class="pill green">' + esc(r.score) + '</span>' : '') +
-        (isStaff() ? '<span class="pill ' + (r.published ? 'green' : '') + '">' + (r.published ? 'Shared with players' : 'Coach only') + '</span>' : '') +
+        (isStaff() ? '<span class="pill ' + (r.published ? 'green' : '') + '">' + (r.published ? 'Shared with players' : r.owner_id && r.owner_id !== S.me.id ? 'Player upload' : 'Coach only') + '</span>' : r.owner_id === S.me.id && !r.published ? '<span class="pill">My VOD · private</span>' : '') +
         (n ? '<span class="pill red">' + n + ' to work on</span>' : '') + '</div></div></a>'; }).join('') + '</div>'
-      : '<div class="vod-empty"><div class="vod-empty-icon">▶</div><h3>' + (isStaff() ? 'Your video library starts here' : 'No shared VOD reviews yet') + '</h3><p>' + (isStaff() ? 'Paste a YouTube, Twitch, or direct video link. Team Hub will create a review room so your staff can add notes, timestamps, and player action items.' : 'Your coaches have not shared a VOD review with the team yet. Shared videos, timestamps, and player notes will appear here.') + '</p>' + (isStaff() ? '<button class="btn" id="uploadvod-empty">Add your first VOD</button>' : '') + '</div>') +
+      : '<div class="vod-empty"><div class="vod-empty-icon">▶</div><h3>' + (isStaff() ? 'Your video library starts here' : 'No shared VOD reviews yet') + '</h3><p>' + (isStaff() ? 'Paste a YouTube, Twitch, or direct video link. Team Hub will create a review room so your staff can add notes, timestamps, and player action items.' : 'Upload a recording of your own game to watch it here and save notes at the moments that matter. VODs your coaches share will show up here too.') + '</p>' + (isStaff() ? '<button class="btn" id="uploadvod-empty">Add your first VOD</button>' : '<button class="btn" id="myvod-empty">Upload my first VOD</button>') + '</div>') +
     '</div></div>';
   const launch = () => vodUploadModal();
   if ($('#uploadvod')) $('#uploadvod').onclick = launch;
   if ($('#uploadvod-empty')) $('#uploadvod-empty').onclick = launch;
+  if ($('#myvod')) $('#myvod').onclick = playerVodModal;
+  if ($('#myvod-empty')) $('#myvod-empty').onclick = playerVodModal;
   if ($('#addrev')) $('#addrev').onclick = () => editRow('reviews', null, () => { S.cache = {}; render(); });
   if ($('#checkvodprovider')) $('#checkvodprovider').onclick = async () => {
     const btn = $('#checkvodprovider'), state = $('#vod-provider-state');
@@ -1343,7 +1414,7 @@ function vodUploadModal() {
         try {
           submit.textContent = 'Uploading video…';
           const cleanName = file.name.replace(/[^a-zA-Z0-9._-]+/g, '_').slice(-140) || 'match-vod.mp4';
-          const storagePath = String(S.me.team_id) + '/' + Date.now() + '-' + cleanName;
+          const storagePath = String(S.me.team_id) + '/' + S.me.id + '/' + Date.now() + '-' + cleanName;
           const progress = $('#vod-upload-progress', form);
           await uploadVodFile(file, storagePath, percent => {
             if (progress) progress.textContent = 'Uploading securely… ' + percent + '%';
@@ -1351,17 +1422,28 @@ function vodUploadModal() {
           });
           if (progress) progress.textContent = 'Upload complete · starting AI analysis…';
           submit.textContent = 'Starting AI match analysis…';
-          const { data, error } = await sb.functions.invoke('youtube-vod-ingest', { body: {
-            action: 'ingest_upload', storage_path: storagePath, file_name: file.name,
-            file_size: file.size, type: form.type.value, pov: form.pov.value.trim(),
-            our_team_name: form.our_team_name.value.trim()
-          }});
-          if (error) throw error;
-          if (!data || !data.ok) throw new Error(data?.error || 'The VOD analysis could not be started.');
+          let data = null, aiErr = null;
+          try {
+            const res = await sb.functions.invoke('youtube-vod-ingest', { body: {
+              action: 'ingest_upload', storage_path: storagePath, file_name: file.name,
+              file_size: file.size, type: form.type.value, pov: form.pov.value.trim(),
+              our_team_name: form.our_team_name.value.trim()
+            }});
+            data = res.data;
+            if (res.error) aiErr = res.error.message || 'AI analysis unavailable';
+            else if (!data || !data.ok) aiErr = data?.error || 'AI analysis unavailable';
+          } catch (er) { aiErr = er.message || 'AI analysis unavailable'; }
+          let reviewId = data && data.review_id;
+          if (!reviewId) {
+            // AI couldn't start: still keep the video so it can be watched and noted
+            const add = await sb.rpc('add_my_vod', { p_path: storagePath, p_title: file.name.replace(/\.[^.]+$/, ''), p_type: form.type.value, p_map: null, p_date: null, p_pov: form.pov.value.trim() || null, p_opponent: null });
+            if (add.error) throw add.error;
+            reviewId = add.data;
+          }
           S.cache = {};
           closeModal();
-          toast('VOD uploaded · AI is extracting match details');
-          location.hash = '#/reviews/' + data.review_id;
+          toast(aiErr ? 'VOD uploaded. AI analysis didn\'t run (' + aiErr + '), but you can watch it and add notes.' : 'VOD uploaded · AI is extracting match details', aiErr ? 9000 : undefined);
+          location.hash = '#/reviews/' + reviewId;
           render();
         } catch (err) {
           submit.disabled = false; submit.textContent = 'Upload & analyze VOD';
@@ -1369,6 +1451,93 @@ function vodUploadModal() {
         }
       };
     });
+}
+
+function playerVodModal() {
+  if (!S.me || !S.me.team_id || !S.me.approved) { toast('Join your team before uploading VODs'); return; }
+  openModal('<div class="vod-upload-modal"><div class="eyebrow">MY VODS</div><h2>Upload a VOD</h2><p class="muted small">Upload a recording of your game to watch it here and save notes at the exact moments that matter. Only you and your coaches can see it.</p><form id="myvodf" class="stack">' +
+    '<label class="f"><span>Video file *</span><input type="file" name="video" accept="video/mp4,video/quicktime,video/webm,video/x-matroska,.mp4,.mov,.webm,.mkv" required></label>' +
+    '<div class="vod-provider-hint">MP4 plays best in every browser · Max 2 GB. Keep this window open until the upload finishes.</div>' +
+    '<label class="f"><span>Title</span><input name="title" maxlength="120" placeholder="e.g. Ascent ranked: retakes on B"></label>' +
+    '<div class="vod-form-grid"><label class="f"><span>Type</span><select name="type"><option>Ranked</option><option>Scrim</option><option>Official match</option><option>Practice</option></select></label><label class="f"><span>Map</span><input name="map" maxlength="40" placeholder="Ascent"></label></div>' +
+    '<div class="vod-form-grid"><label class="f"><span>Date played</span><input type="date" name="date" value="' + todayISO() + '"></label><label class="f"><span>Opponent (optional)</span><input name="opponent" maxlength="80"></label></div>' +
+    '<div id="myvodprog" class="small muted" aria-live="polite" style="min-height:18px"></div>' +
+    '<div class="row"><button class="btn" type="submit">Upload VOD</button><button class="btn ghost" type="button" data-close>Cancel</button></div></form></div>', m => {
+    $('#myvodf', m).onsubmit = async e => {
+      e.preventDefault();
+      const form = e.target, file = form.video.files && form.video.files[0];
+      if (!file) { toast('Choose a video file first'); return; }
+      if (file.size > 2147483648) { toast('Videos must be 2 GB or smaller'); return; }
+      if (!file.type.startsWith('video/') && !/\.(mp4|mov|webm|mkv)$/i.test(file.name)) { toast('Choose a video file (MP4, MOV, WebM or MKV)'); return; }
+      const submit = $('button[type="submit"]', form), prog = $('#myvodprog', form);
+      submit.disabled = true;
+      try {
+        const cleanName = file.name.replace(/[^a-zA-Z0-9._-]+/g, '_').slice(-140) || 'my-vod.mp4';
+        const path = String(S.me.team_id) + '/' + S.me.id + '/' + Date.now() + '-' + cleanName;
+        await uploadVodFile(file, path, pct => { prog.textContent = 'Uploading… ' + pct + '%'; submit.textContent = 'Uploading… ' + pct + '%'; });
+        prog.textContent = 'Saving…';
+        const { data, error } = await sb.rpc('add_my_vod', { p_path: path, p_title: form.title.value.trim() || file.name.replace(/\.[^.]+$/, ''), p_type: form.type.value, p_map: form.map.value.trim() || null, p_date: form.date.value || null, p_pov: S.me.ign || nameOf(S.me), p_opponent: form.opponent.value.trim() || null });
+        if (error) throw error;
+        S.cache = {}; closeModal(); toast('VOD uploaded. Press play and add notes as you watch.');
+        location.hash = '#/reviews/' + data; render();
+      } catch (err) {
+        submit.disabled = false; submit.textContent = 'Upload VOD'; prog.textContent = '';
+        toast('Couldn\'t upload: ' + (err.message || 'Unknown error'), 8000);
+      }
+    };
+  });
+}
+
+// Timestamped notes on a VOD: private to the writer and team staff.
+const VNOTE_KINDS = { good: ['<i class="vk good"></i>', 'Keep doing'], bad: ['<i class="vk bad"></i>', 'Don\'t do this'], note: ['<i class="vk note"></i>', 'Note'] };
+async function vodNotesPanel(el, r, seek) {
+  const host = $('.ncol', el); if (!host) return;
+  const box = document.createElement('div'); host.prepend(box);
+  const nowSec = () => { const v = $('#vodfile', el); if (v && !isNaN(v.currentTime)) return v.currentTime; return ytNow(); };
+  const names = new Map();
+  try { const { data } = await sb.from('profiles').select('*').eq('team_id', S.me.team_id); (data || []).forEach(p => names.set(p.id, nameOf(p))); } catch (e) { /* names are optional */ }
+  let kind = 'note';
+  const load = async () => {
+    const { data, error } = await sb.from('vod_notes').select('*').eq('review_id', r.id).order('t', { ascending: true });
+    if (error) { box.innerHTML = panel('My timestamped notes', '', '<p class="small muted" style="margin:0">Couldn\'t load notes: ' + esc(error.message) + '</p>'); return; }
+    const all = data || [], rows = all.filter(n => !n.reply_to), mine = rows.filter(n => n.user_id === S.me.id), others = rows.filter(n => n.user_id !== S.me.id);
+    const replies = id => all.filter(x => x.reply_to === id).sort((a, b) => String(a.created_at).localeCompare(String(b.created_at)));
+    const who = id => id === S.me.id ? 'You' : (names.get(id) || 'Player');
+    const line = n => '<div style="padding:7px 0;border-top:1px solid var(--line)"><div class="row small" style="gap:8px;align-items:baseline;flex-wrap:nowrap">' +
+      '<button type="button" class="linkbtn" data-nseek="' + n.t + '" title="Jump to this moment">' + fmtTs(n.t) + '</button>' +
+      '<span title="' + esc(VNOTE_KINDS[n.kind][1]) + '">' + VNOTE_KINDS[n.kind][0] + '</span><span class="grow" style="white-space:pre-wrap">' + esc(n.note) + '</span>' +
+      (n.user_id !== S.me.id ? '<span class="muted">' + esc(who(n.user_id)) + '</span>' : '') +
+      '<button type="button" class="linkbtn" data-nreply="' + n.id + '" title="Reply">Reply</button>' +
+      (n.user_id === S.me.id ? '<button type="button" class="linkbtn danger-t" data-ndel="' + n.id + '" title="Delete note">✕</button>' : '') + '</div>' +
+      replies(n.id).map(x => '<div class="small" style="margin:5px 0 0 46px;white-space:pre-wrap">↳ <b>' + esc(who(x.user_id)) + ':</b> ' + esc(x.note) +
+        (x.user_id === S.me.id ? ' <button type="button" class="linkbtn danger-t" data-ndel="' + x.id + '" title="Delete reply">✕</button>' : '') + '</div>').join('') + '</div>';
+    box.innerHTML = panel('My timestamped notes', '<span class="small muted">' + (isStaff() ? 'Players see your replies to their notes' : 'Only you and your coaches see these') + '</span>',
+      '<div class="row" style="gap:4px;flex-wrap:wrap;margin-bottom:6px">' + Object.keys(VNOTE_KINDS).map(k => '<button type="button" class="tagchip' + (k === kind ? ' on' : '') + '" data-nkind="' + k + '">' + VNOTE_KINDS[k][0] + ' ' + esc(VNOTE_KINDS[k][1]) + '</button>').join('') + '</div>' +
+      '<form id="nform" class="row" style="gap:6px;flex-wrap:wrap"><input id="ntime" placeholder="mm:ss (blank = now)" style="max-width:150px"><input id="ntext" class="grow" maxlength="1000" placeholder="What happened, and what should you do?" required><button class="btn small">Save note</button></form>' +
+      '<p class="small muted" style="margin:6px 0 0">Pause where something happens and press Save note: it saves the exact time. Click a time to jump back to it.</p>' +
+      (mine.length ? '<div style="margin-top:8px">' + mine.map(line).join('') + '</div>' : '<p class="small muted" style="margin:10px 0 0">No notes yet.</p>') +
+      (isStaff() && others.length ? '<h4 style="margin:14px 0 4px">Players\' notes</h4><div>' + others.map(line).join('') + '</div>' : ''));
+    $$('[data-nkind]', box).forEach(b => b.onclick = () => { kind = b.dataset.nkind; $$('[data-nkind]', box).forEach(x => x.classList.toggle('on', x === b)); });
+    $$('[data-nseek]', box).forEach(b => b.onclick = () => seek(Number(b.dataset.nseek)));
+    $$('[data-nreply]', box).forEach(b => b.onclick = async () => {
+      const parent = all.find(x => x.id === Number(b.dataset.nreply)); if (!parent) return;
+      const text = (prompt('Reply to the note at ' + fmtTs(parent.t) + ':', '') || '').trim(); if (!text) return;
+      const { error: e3 } = await sb.from('vod_notes').insert([{ review_id: r.id, t: parent.t, kind: 'note', note: text.slice(0, 1000), reply_to: parent.id }]);
+      if (e3) { toast('Couldn\'t save the reply: ' + e3.message); return; }
+      toast('Reply saved'); load();
+    });
+    $$('[data-ndel]', box).forEach(b => b.onclick = async () => { if (!confirm('Delete this note?')) return; const { error: e1 } = await sb.from('vod_notes').delete().eq('id', Number(b.dataset.ndel)); if (e1) toast(e1.message); load(); });
+    $('#nform', box).onsubmit = async e => {
+      e.preventDefault();
+      const typed = $('#ntime', box).value.trim(); const t = typed ? tsToSec(typed) : nowSec();
+      if (t == null || isNaN(t)) { toast('Play the video, or type the time (mm:ss)'); return; }
+      const note = $('#ntext', box).value.trim(); if (!note) return;
+      const { error: e2 } = await sb.from('vod_notes').insert([{ review_id: r.id, t: Math.round(t), kind, note }]);
+      if (e2) { toast('Couldn\'t save the note: ' + e2.message); return; }
+      toast('Note saved at ' + fmtTs(Math.round(t))); load();
+    };
+  };
+  await load();
 }
 
 async function reviewDetail(el, r, work) {
@@ -1391,7 +1560,7 @@ async function reviewDetail(el, r, work) {
     '<div class="row small" style="gap:6px">' + (r.date ? '<span class="muted">' + fmtDate(r.date) + '</span>' : '') + (r.type ? '<span class="pill">' + esc(r.type) + '</span>' : '') + (r.map ? '<span class="pill">' + esc(r.map) + '</span>' : '') +
     (r.pov ? '<span class="pill">POV: ' + esc(r.pov) + '</span>' : '') + (r.score ? '<span class="pill green">Final score: ' + esc(r.score) + '</span>' : '') + (r.match_result ? '<span class="pill">' + esc(r.match_result) + '</span>' : '') + (r.whose ? '<span class="pill ' + (isOurs(r) ? 'green' : '') + '">' + esc(r.whose) + '</span>' : '') + '</div></div>' +
     '<div class="row">' + (vi ? '<a class="btn small ghost" href="' + esc(vi.url) + '" target="_blank" rel="noopener">Open on ' + (vi.kind === 'tw' ? 'Twitch' : vi.kind === 'yt' ? 'YouTube' : 'site') + '</a>' : '') +
-    (isStaff() && r.link ? linkHtml(r.link, 'Full review (coach)').replace('<a ', '<a class="btn small ghost" ') : '') + (isStaff() ? '<button class="btn small ' + (r.published ? 'ghost' : '') + '" id="togglepublish">' + (r.published ? 'Unshare from players' : 'Share with players') + '</button><button class="btn small ghost" id="editrev">Edit</button>' : '') + (canEdit('reviews') ? '<button class="btn small ghost danger-t" id="delrev">Delete</button>' : '') + '</div></div>' +
+    (isStaff() && r.link ? linkHtml(r.link, 'Full review (coach)').replace('<a ', '<a class="btn small ghost" ') : '') + (isStaff() ? '<button class="btn small ' + (r.published ? 'ghost' : '') + '" id="togglepublish">' + (r.published ? 'Unshare from players' : 'Share with players') + '</button><button class="btn small ghost" id="editrev">Edit</button>' : '') + (canEdit('reviews') ? '<button class="btn small ghost danger-t" id="delrev">Delete</button>' : !isStaff() && r.owner_id === S.me.id ? '<button class="btn small ghost danger-t" id="delmyvod">Delete my VOD</button>' : '') + '</div></div>' +
     (vodJob ? panel('AI match analysis', '<span class="pill">' + esc(vodJob.status.replace(/_/g, ' ')) + '</span>', '<div class="vod-job-progress"><div class="vod-job-track"><i style="width:' + Math.max(0, Math.min(100, Number(vodJob.progress) || 0)) + '%"></i></div><div class="row small" style="justify-content:space-between"><span>' + esc(String(vodJob.stage || 'Queued').replace(/_/g, ' ')) + '</span><b>' + Math.max(0, Math.min(100, Number(vodJob.progress) || 0)) + '%</b></div>' + (vodJob.source === 'upload' && vodJob.status !== 'completed' && vodJob.status !== 'failed' ? '<button class="btn small ghost" id="refreshvodanalysis">Check analysis status</button>' : '') + (vodJob.status === 'completed' ? '<p class="small muted">Metadata extraction is complete. Please verify the title, date, map, opponent, and final score before sharing this review.</p>' : '') + (vodJob.status === 'awaiting_media' ? '<p class="small muted">The YouTube link is registered, but YouTube share links cannot be analyzed as raw video files. Upload the recording file to extract match details.</p>' : '') + (vodJob.error_message ? '<p class="small" style="color:#ff858f">' + esc(vodJob.error_message) + '</p>' : '') + '</div>') : '') +
     '<div class="review-grid"><div class="vcol"><div class="player">' + (vi && vi.kind === 'file' ? '<video id="vodfile" controls playsinline preload="metadata" src="' + esc(vi.url) + '" style="width:100%;height:100%;max-height:72vh;background:#000"></video>' : canEmbed ? '<iframe id="vplayer" src="' + esc(embedSrc(vi, start)) + '" allow="autoplay; fullscreen; picture-in-picture" allowfullscreen></iframe>' : '<div class="noembed">' + (vi ? '<a class="btn" href="' + esc(vi.url) + '" target="_blank" rel="noopener">Watch the VOD</a>' : 'No video link on this review, or secure playback is unavailable.') + '</div>') + '</div>' +
       (start ? '<div class="small muted" style="margin-top:6px">Game starts at <button class="linkbtn" data-seek="' + start + '">' + fmtTs(start) + '</button></div>' : '') + '</div>' +
@@ -1427,6 +1596,14 @@ async function reviewDetail(el, r, work) {
   el.addEventListener('click', e => { const t = e.target.closest('[data-vodseek]'); if (t) { e.preventDefault(); seekTo(Number(t.dataset.vodseek)); } });
   if (isOurs(r) || isStaff()) reviewRoundsPanel(el, r, vi, seekTo).catch(err => console.warn('rounds', err));
   if (isStaff()) clipsPanel(el, r, seekTo).catch(err => console.warn('clips', err));
+  vodNotesPanel(el, r, seekTo).catch(err => console.warn('notes', err));
+  if ($('#delmyvod')) $('#delmyvod').onclick = async () => {
+    if (!confirm('Delete "' + (r.title || 'this VOD') + '" and your notes on it? This can\'t be undone.')) return;
+    const { data: path, error } = await sb.rpc('delete_my_vod', { p_id: r.id });
+    if (error) { toast(error.message); return; }
+    if (path) await sb.storage.from('team-vods').remove([path]).catch(() => null);
+    S.cache = {}; toast('VOD deleted'); location.hash = '#/reviews';
+  };
   if (S.clipSeek != null) { const t = S.clipSeek; S.clipSeek = null; setTimeout(() => seekTo(t), 400); }
   if (isStaff()) {
     // new Work on item tied to this review (shows on the Work on board right away)
@@ -2735,7 +2912,7 @@ function rankPill(r, small) {
 function rankIdx(r) { return RANKS.indexOf(r); }
 function trackerUrl(riot) { return riot && riot.includes('#') ? 'https://tracker.gg/valorant/profile/riot/' + encodeURIComponent(riot.replace('#', '#')) + '/overview' : null; }
 function localStore(k, v) { try { if (v === undefined) return JSON.parse(localStorage.getItem(k) || 'null'); localStorage.setItem(k, JSON.stringify(v)); } catch (e) { return null; } }
-const AGENTS = ['Astra', 'Breach', 'Brimstone', 'Chamber', 'Clove', 'Cypher', 'Deadlock', 'Fade', 'Gekko', 'Harbor', 'Iso', 'Jett', 'KAY/O', 'Killjoy', 'Neon', 'Omen', 'Phoenix', 'Raze', 'Reyna', 'Sage', 'Skye', 'Sova', 'Tejo', 'Viper', 'Vyse', 'Waylay', 'Yoru'];
+const AGENTS = ['Astra', 'Breach', 'Brimstone', 'Chamber', 'Clove', 'Cypher', 'Deadlock', 'Fade', 'Gekko', 'Harbor', 'Hush', 'Iso', 'Jett', 'KAY/O', 'Killjoy', 'Miks', 'Neon', 'Omen', 'Phoenix', 'Raze', 'Reyna', 'Sage', 'Skye', 'Sova', 'Tejo', 'Veto', 'Viper', 'Vyse', 'Waylay', 'Yoru'];
 
 // ---------------------------------------------------------------- Ranks
 // ---- Riot account link (stats pulled by the riot-sync Edge Function; the Riot ID stays private to the player)
@@ -3643,7 +3820,8 @@ async function reviewRoundsPanel(el, r, vi, seek) {
   if (!game && guess.length === 1) game = guess[0];
   const box = document.createElement('div'); box.id = 'vrounds';
   const host = $('.vcol', el); if (!host) return; host.appendChild(box);
-  const canMark = isStaff() && vi && (vi.kind === 'yt' || vi.kind === 'tw');
+  const canMark = isStaff() && vi && (vi.kind === 'yt' || vi.kind === 'tw' || vi.kind === 'file');
+  const vidNow = () => { const v = $('#vodfile', el); if (v && !isNaN(v.currentTime)) return v.currentTime; return ytNow(); };
   let marking = false, nextIdx = 0;
   const draw = () => {
     const rs = game ? roundsOf(game) : [];
@@ -3664,14 +3842,14 @@ async function reviewRoundsPanel(el, r, vi, seek) {
         (marking ? '<span class="small muted">' + (vi.kind === 'yt' ? 'Or click any round to type its time.' : 'Twitch: click a round to type its time (mm:ss).') + '</span>' : '') + '</div>' : ''));
     $$('[data-ri]', box).forEach(b => b.onclick = async () => {
       const i = Number(b.dataset.ri), x = rs[i];
-      if (marking) { const v = prompt('Round ' + (i + 1) + ' starts at (e.g. 12:34)', x.t != null ? fmtTs(x.t) : (ytNow() != null ? fmtTs(ytNow()) : '')); if (v === null) return;
+      if (marking) { const v = prompt('Round ' + (i + 1) + ' starts at (e.g. 12:34)', x.t != null ? fmtTs(x.t) : (vidNow() != null ? fmtTs(vidNow()) : '')); if (v === null) return;
         await setT(i, v.trim() === '' ? null : tsToSec(v)); nextIdx = i + 1; draw(); return; }
       if (x.t != null) seek(x.t); else if (canMark) toast('This round has no time yet — use “Mark round times”');
     });
     if ($('#vmark', box)) $('#vmark', box).onclick = () => { marking = true; nextIdx = rs.findIndex(x => x.t == null); if (nextIdx < 0) nextIdx = 0; draw(); };
     if ($('#vmarkdone', box)) $('#vmarkdone', box).onclick = () => { marking = false; draw(); };
     if ($('#vmarknow', box)) $('#vmarknow', box).onclick = async () => {
-      const t = ytNow();
+      const t = vidNow();
       if (t == null) { const v = prompt('Couldn\'t read the video time. Type when round ' + (nextIdx + 1) + ' starts (e.g. 12:34):', ''); if (!v) return; await setT(nextIdx, tsToSec(v)); }
       else await setT(nextIdx, Math.max(0, Math.round(t) - 1));
       nextIdx++; if (nextIdx >= rs.length) { marking = false; toast('All rounds timed ✓'); } draw();
@@ -4054,7 +4232,8 @@ async function calendarModal() {
 // =============================================================== HEALTH (owner)
 PAGES.health = async function (el) {
   if (!S.me.is_admin) { el.innerHTML = '<p>Owner only.</p>'; return; }
-  const [{ data: h, error }, errs] = await Promise.all([sb.rpc('admin_health'), db.list('app_errors', { order: 'created_at', asc: false, limit: 200 }).catch(() => [])]);
+  const [{ data: h, error }, errs, pv] = await Promise.all([sb.rpc('admin_health'), db.list('app_errors', { order: 'created_at', asc: false, limit: 200 }).catch(() => []),
+    sb.rpc('admin_page_views', { p_days: 30 }).then(x => x.data || [], () => [])]);
   if (error) { el.innerHTML = '<div class="card error">Couldn\'t load health: ' + esc(error.message) + '</div>'; return; }
   const cron = (h && h.cron) || [], http = (h && h.http) || [];
   const lastRun = cron[0], lastHttp = http[0];
@@ -4064,6 +4243,8 @@ PAGES.health = async function (el) {
     '<div class="kpis">' + kpi(ok ? '✓ OK' : lastRun ? 'Check' : '–', 'Riot auto-sync') + kpi(lastRun ? fmtWhen(lastRun.start) : '–', 'Last sync run') + kpi((h.links || 0) + (h.stale_links ? ' (' + h.stale_links + ' stale)' : ''), 'Linked Riot IDs') +
       kpi(h.errors_24h || 0, 'Errors (24h)') + kpi(h.teams || 0, 'Teams') + kpi(h.members || 0, 'Members') + '</div>' +
     panel('Recent sync results', '', http.length ? '<div class="tablewrap"><table><thead><tr><th>When</th><th>Status</th><th>Result</th></tr></thead><tbody>' + http.map(x => '<tr><td>' + esc(fmtWhen(x.at)) + '</td><td>' + (x.status >= 200 && x.status < 300 ? '<span class="pill green">' + x.status + '</span>' : '<span class="pill red">' + esc(x.status || x.err || '?') + '</span>') + '</td><td class="small"><code>' + esc(x.body || x.err || '') + '</code></td></tr>').join('') + '</tbody></table></div>' : '<p class="small muted" style="margin:0">No runs recorded yet.</p>') +
+    panel('Which pages people use', '<span class="small muted">last 30 days · one view per person per page per hour</span>', pv.length ? '<div class="tablewrap"><table><thead><tr><th>Page</th><th class="num">Views</th><th class="num">People</th><th class="num">Players</th></tr></thead><tbody>' +
+      pv.map(x => '<tr><td>' + esc(HUB_TAB[x.route] || (NAV.find(n => n.r === x.route) || {}).label || x.route) + ' <span class="small muted">#/' + esc(x.route) + '</span></td><td class="num">' + x.views + '</td><td class="num">' + x.people + '</td><td class="num">' + (x.players ?? '–') + '</td></tr>').join('') + '</tbody></table></div>' : empty('No page views counted yet. They start once the page-views database change is in.')) +
     panel('Errors people hit', '<span class="small muted">last ' + errs.length + '</span>', grouped.length ? grouped.map(g => '<details class="item"><summary><div class="t"><span class="pill red">' + g.n + '×</span> ' + esc(g.m) + '</div><div class="small muted">last ' + esc(fmtWhen(g.last.created_at)) + ' · ' + g.pages.map(esc).join(', ') + '</div></summary><div class="body"><pre class="rtext">' + esc(g.last.stack || '(no stack)') + '</pre><div class="small muted">' + esc(g.last.ua || '') + '</div></div></details>').join('') : '<p class="small muted" style="margin:0">No errors. 🎉</p>');
   if ($('#clrerr', el)) $('#clrerr', el).onclick = async () => { if (!confirm('Clear the error log?')) return; const { error: e2 } = await sb.from('app_errors').delete().gte('id', 0); if (e2) toast('Error: ' + e2.message); render(); };
 };
@@ -4495,10 +4676,16 @@ const _gamesPage = PAGES.games;
 PAGES.games = async function (el) {
   await _gamesPage(el);
   if (S.route !== 'games' || !el.isConnected) return;
-  const { data } = await sb.from('riot_matches').select('map,events,queue').eq('user_id', S.me.id).order('started_at', { ascending: false }).limit(60);
-  const ev = (data || []).flatMap(m => (m.events || []).map(e => ({ map: e[0], side: e[1], k: e[2] === 'k', player: 'Me', enemy: 'enemy', x: e[3], y: e[4], ox: e[5], oy: e[6], fb: !!e[7], w: '', agent: e[8] })));
+  // Only real 5v5 games (no Skirmish, Deathmatch, Team DM or arcade modes), on maps that have a minimap
+  const [{ data }, cals] = await Promise.all([
+    sb.from('riot_matches').select('map,events,queue').eq('user_id', S.me.id).in('queue', RIOT_STD).order('started_at', { ascending: false }).limit(300),
+    valMaps()
+  ]);
+  const hasCals = Object.keys(cals || {}).length > 0;
+  const ev = (data || []).flatMap(m => (m.events || []).map(e => ({ map: e[0], side: e[1], k: e[2] === 'k', player: 'Me', enemy: 'enemy', x: e[3], y: e[4], ox: e[5], oy: e[6], fb: !!e[7], w: '', agent: e[8] })))
+    .filter(e => !hasCals || cals[String(e.map || '').toLowerCase()]);
   const box = document.createElement('div'); box.className = 'card'; box.style.marginTop = '16px';
-  box.innerHTML = '<h2>Where I fight</h2><p class="small muted" style="margin-top:0">From your recent Riot games: where you stood for each kill (green) and death (red). Look for spots where you keep dying.</p><div class="mykm"></div>';
+  box.innerHTML = '<h2>Where I fight</h2><p class="small muted" style="margin-top:0">From your 5v5 Riot games (Competitive, Unrated, Premier, Swiftplay and customs): where you stood for each kill (green) and death (red). Look for spots where you keep dying. Skirmish, Deathmatch and other modes aren\'t counted.</p><div class="mykm"></div>';
   el.appendChild(box);
   killMapView($('.mykm', box), ev, { state: { map: '', side: '', who: 'both', player: '', fb: false, lines: false, heat: true, view: 'us' }, usLabel: 'Where I stood', themLabel: 'Where my opponent stood', allLabel: 'Me', empty: 'No positions yet. Link your Riot ID (Account page); your next games fill this in.' });
 };
@@ -4725,6 +4912,275 @@ discordPanel = async function (box, after) {
   l.innerHTML = '<input type="checkbox" id="dcdigest"' + (st && st.digest !== false ? ' checked' : '') + '> Weekly report every Monday morning (results, attendance, check-ins, work on, this week\'s scrims)';
   r.insertBefore(l, r.lastElementChild);
   $('#dcdigest', l).onchange = async e => { const { error } = await sb.rpc('set_discord_digest', { p_on: e.target.checked }); toast(error ? error.message : 'Saved'); };
+};
+
+// =============================================================== SCRIM RSVP + POST-SCRIM CHECK
+// Players tap Playing / Maybe / Can't on upcoming scrims; Discord reminders list who hasn't answered.
+// After a scrim, each player gives a 1–5 rating, one thing that went well and one to fix (about a minute).
+const RSVP = { in: ['', 'Playing'], maybe: ['', 'Maybe'], out: ['', 'Can\'t'] };
+async function scrimLoopPanel(host, opts) {
+  opts = opts || {};
+  if (!host || !S.me || !S.me.team_id) return;
+  const box = document.createElement('div'); box.className = 'scrimloop';
+  if (opts.after && opts.after.parentNode) opts.after.parentNode.insertBefore(box, opts.after.nextSibling); else host.prepend(box);
+  const draw = async () => {
+    const now = Date.now();
+    const scrims = (await listScrims().catch(() => [])).filter(s => String(s.status || '').toLowerCase() !== 'cancelled');
+    const upcoming = scrims.filter(s => { const t = new Date(s.starts_at).getTime(); return t > now - 2 * 3600000 && t < now + 8 * 86400000; }).slice(0, opts.max || 4);
+    const recent = scrims.filter(s => { const t = new Date(s.starts_at).getTime(); return t <= now - 1.5 * 3600000 && t > now - 4 * 86400000; }).slice(-3).reverse();
+    const ids = upcoming.concat(recent).map(s => s.id);
+    if (!ids.length) { box.innerHTML = ''; return; }
+    const [rs, fb, team] = await Promise.all([
+      sb.from('scrim_rsvp').select('*').in('scrim_id', ids).then(x => x.data || [], () => []),
+      sb.from('scrim_feedback').select('*').in('scrim_id', ids).then(x => x.data || [], () => []),
+      teamPlayers()
+    ]);
+    const players = team.players.filter(p => p.user_id);
+    const nameOfUser = id => { const p = team.players.find(x => x.user_id === id) || team.coaches.find(x => x.id === id); return p ? (p.name || nameOf(p)) : 'Player'; };
+    const staff = isStaff();
+    const upHtml = upcoming.map(s => {
+      const mine = rs.find(r => r.scrim_id === s.id && r.user_id === S.me.id);
+      const of = st => rs.filter(r => r.scrim_id === s.id && r.status === st);
+      const waiting = players.filter(p => !rs.some(r => r.scrim_id === s.id && r.user_id === p.user_id));
+      return '<div class="item"><div class="row spread" style="flex-wrap:wrap;gap:8px"><div><div class="t">vs ' + esc(s.opponent || 'TBD') + '</div><div class="small muted">' + esc(fmtWhen(s.starts_at)) + ' · ' + relDays(s.starts_at) + (s.maps ? ' · ' + esc(mapList(s.maps).join(', ')) : '') + '</div></div>' +
+        (!staff || S.me.ign ? '<div class="row" style="gap:4px">' + Object.keys(RSVP).map(k => '<button type="button" class="tagchip rsvp-' + k + (mine && mine.status === k ? ' on' : '') + '" data-rsvp="' + s.id + ':' + k + '">' + esc(RSVP[k][1]) + '</button>').join('') + '</div>' : '') + '</div>' +
+        '<div class="small" style="margin-top:6px">' + '<b>' + of('in').length + '</b> playing' + (of('maybe').length ? ' · ' + of('maybe').length + ' maybe' : '') +
+          (of('out').length ? ' · <span class="danger-t">out: ' + of('out').map(r => esc(nameOfUser(r.user_id)) + (r.note ? ' (' + esc(r.note) + ')' : '')).join(', ') + '</span>' : '') +
+          (staff && waiting.length ? '<div class="muted">Waiting on: ' + waiting.map(p => esc(p.name)).join(', ') + '</div>' : '') + '</div></div>';
+    }).join('');
+    const recHtml = recent.map(s => {
+      const list = fb.filter(f => f.scrim_id === s.id), mine = list.find(f => f.user_id === S.me.id);
+      if (staff) {
+        if (!list.length) return '<div class="item small"><b>vs ' + esc(s.opponent || 'TBD') + '</b> <span class="muted">· ' + esc(fmtWhen(s.starts_at)) + ' · no post-scrim checks yet</span></div>';
+        const avg = list.reduce((a, f) => a + (f.rating || 0), 0) / list.length;
+        return '<details class="item"><summary><b>vs ' + esc(s.opponent || 'TBD') + '</b> <span class="small muted">· ' + esc(fmtWhen(s.starts_at)) + ' · ' + list.length + ' check' + (list.length === 1 ? '' : 's') + ' · avg ' + avg.toFixed(1) + '/5</span></summary>' +
+          list.map(f => '<div class="small" style="padding:6px 0;border-top:1px solid var(--line)"><b>' + esc(nameOfUser(f.user_id)) + '</b> ' + '★'.repeat(f.rating || 0) + (f.good ? '<div><span class="muted">Went well:</span> ' + esc(f.good) + '</div>' : '') + (f.fix ? '<div><span class="muted">To fix:</span> ' + esc(f.fix) + '</div>' : '') + '</div>').join('') + '</details>';
+      }
+      if (mine) return '<div class="item small">Post-scrim check done for <b>vs ' + esc(s.opponent || 'TBD') + '</b> (' + '★'.repeat(mine.rating || 0) + ')</div>';
+      return '<form class="item stack" data-fb="' + s.id + '"><div class="t">How did the scrim vs ' + esc(s.opponent || 'TBD') + ' go?</div>' +
+        '<div class="row" style="gap:4px">' + [1, 2, 3, 4, 5].map(n => '<label class="tagchip" style="cursor:pointer"><input type="radio" name="rating" value="' + n + '" required style="display:none">' + n + '★</label>').join('') + '</div>' +
+        '<input name="good" maxlength="300" placeholder="One thing that went well">' +
+        '<input name="fix" maxlength="300" placeholder="One thing to fix next time">' +
+        '<div><button class="btn small">Save</button></div></form>';
+    }).join('');
+    box.innerHTML = (upHtml ? panel(opts.title || 'Upcoming scrims', opts.title ? '<span class="small muted">Tap whether you can play</span>' : '<a class="small" href="#/schedule">Schedule →</a>', '<div class="list">' + upHtml + '</div>') : '') +
+      (recHtml ? panel(staff ? 'Post-scrim checks' : 'After the scrim', '<span class="small muted">' + (staff ? 'What players said' : 'Takes a minute; your coach sees it') + '</span>', '<div class="list">' + recHtml + '</div>') : '');
+    $$('[data-rsvp]', box).forEach(b => b.onclick = async () => {
+      const [sid, st] = b.dataset.rsvp.split(':');
+      let note = null;
+      if (st === 'out') { note = prompt('Can\'t make it? Add a short reason for your coach (optional):', '') ; if (note === null) return; note = note.trim().slice(0, 140) || null; }
+      const { error } = await sb.from('scrim_rsvp').upsert([{ scrim_id: Number(sid), user_id: S.me.id, status: st, note: note, updated_at: new Date().toISOString() }], { onConflict: 'scrim_id,user_id' });
+      if (error) { toast('Couldn\'t save: ' + error.message); return; }
+      toast(st === 'in' ? 'You\'re in' : st === 'out' ? 'Your coach has been told' : 'Saved as maybe'); draw();
+    });
+    $$('[data-fb] input[type=radio]', box).forEach(x => x.onchange = () => { $$('input[type=radio]', x.form).forEach(y => y.parentNode.classList.toggle('on', y.checked)); });
+    $$('[data-fb]', box).forEach(f => f.onsubmit = async e => {
+      e.preventDefault();
+      const rating = Number((f.querySelector('input[name=rating]:checked') || {}).value || 0);
+      if (!rating) { toast('Pick a rating'); return; }
+      const { error } = await sb.from('scrim_feedback').upsert([{ scrim_id: Number(f.dataset.fb), user_id: S.me.id, rating: rating, good: f.good.value.trim() || null, fix: f.fix.value.trim() || null }], { onConflict: 'scrim_id,user_id' });
+      if (error) { toast('Couldn\'t save: ' + error.message); return; }
+      toast('Thanks, saved'); draw();
+    });
+  };
+  await draw();
+}
+const _homeLoop = PAGES.home;
+PAGES.home = async function (el) {
+  await _homeLoop(el);
+  if (S.route !== 'home' || !el.isConnected) return;
+  await scrimLoopPanel(el, { after: $('.home-head', el) }).catch(err => console.warn('scrims', err));
+};
+const _schedLoop = PAGES.schedule;
+PAGES.schedule = async function (el) {
+  await _schedLoop(el);
+  if (S.route !== 'schedule' || !el.isConnected) return;
+  await scrimLoopPanel(el, { after: $('.page-h', el), max: 8, title: 'Who\'s playing' }).catch(err => console.warn('scrims', err));
+};
+
+// =============================================================== FOCUS POINTS THAT TRACK A RIOT STAT
+// A player links one of their Work on items to a stat from their own Riot games and sees whether it moves.
+const FOCUS_METRICS = {
+  fd: { label: 'First deaths per round', better: 'down', fmt: v => v.toFixed(2), val: m => m.rounds ? m.first_deaths / m.rounds : null },
+  fk: { label: 'First kills per round', better: 'up', fmt: v => v.toFixed(2), val: m => m.rounds ? m.first_kills / m.rounds : null },
+  dpr: { label: 'Deaths per round', better: 'down', fmt: v => v.toFixed(2), val: m => m.rounds ? m.deaths / m.rounds : null },
+  trades: { label: 'Trade kills per round', better: 'up', fmt: v => v.toFixed(2), val: m => m.rounds ? m.trades / m.rounds : null },
+  hs: { label: 'Headshot %', better: 'up', fmt: v => Math.round(v * 100) + '%', val: m => { const t = (m.headshots || 0) + (m.bodyshots || 0) + (m.legshots || 0); return t ? m.headshots / t : null; } },
+  adr: { label: 'Damage per round (ADR)', better: 'up', fmt: v => Math.round(v), val: m => m.rounds ? m.damage / m.rounds : null },
+  kd: { label: 'K/D', better: 'up', fmt: v => v.toFixed(2), val: m => m.deaths ? m.kills / m.deaths : m.kills }
+};
+// before = the 10 games before the focus was set; since = games after it
+function focusTrend(games, metric, since) {
+  const M = FOCUS_METRICS[metric]; if (!M) return null;
+  const rows = games.filter(g => RIOT_STD.includes(g.queue || '') && g.started_at).slice().sort((a, b) => String(a.started_at).localeCompare(String(b.started_at)))
+    .map(g => ({ at: g.started_at, y: M.val(g) })).filter(x => x.y != null && !isNaN(x.y));
+  const t0 = since ? String(since) : '';
+  const before = rows.filter(x => x.at < t0).slice(-10), after = rows.filter(x => x.at >= t0);
+  const avg = l => l.length ? l.reduce((a, x) => a + x.y, 0) / l.length : null;
+  const b = avg(before), a = avg(after);
+  const better = b != null && a != null && after.length >= 3 ? (M.better === 'up' ? a > b : a < b) : null;
+  return { before: b, after: a, nBefore: before.length, nAfter: after.length, better: better, pts: before.concat(after).slice(-25) };
+}
+const _workonFocus = PAGES.workon;
+PAGES.workon = async function (el) {
+  await _workonFocus(el);
+  if (S.route !== 'workon' || !el.isConnected || isStaff()) return;
+  const work = (await cached('work_on').catch(() => [])).filter(w => w.approved && w.status !== 'Fixed' && isMine(w));
+  if (!work.length) return;
+  const [{ data: link }, { data: games }, { data: fm }] = await Promise.all([
+    sb.from('riot_links').select('riot_name').eq('user_id', S.me.id).maybeSingle(),
+    sb.from('riot_matches').select('started_at,queue,kills,deaths,first_kills,first_deaths,trades,headshots,bodyshots,legshots,damage,rounds').eq('user_id', S.me.id).order('started_at', { ascending: false }).limit(200),
+    sb.from('focus_metrics').select('*').eq('user_id', S.me.id).then(x => x, () => ({ data: [] }))
+  ]);
+  const box = document.createElement('div'); box.className = 'card'; box.style.marginTop = '16px';
+  el.appendChild(box);
+  const byItem = new Map((fm || []).map(x => [x.work_on_id, x]));
+  box.innerHTML = '<h2>Check it in your own games</h2><p class="small muted" style="margin-top:0">Your coach tracks scrim stats on the cards above. Pick a stat here too, and your ranked and unrated Riot games show whether it\'s improving since you started on it.' + (link ? '' : ' <a href="#/account">Link your Riot account</a> first.') + '</p>' +
+    work.map(w => {
+      const f = byItem.get(w.id), tr = f && link ? focusTrend(games || [], f.metric, f.created_at) : null, M = f && FOCUS_METRICS[f.metric];
+      return '<div class="item" style="padding:10px 0;border-top:1px solid var(--line)"><div class="row spread" style="gap:10px;flex-wrap:wrap"><div class="t grow" style="min-width:220px">' + esc(w.issue || w.area || 'Focus point') + '</div>' +
+        '<div class="row" style="gap:8px;flex-wrap:wrap"><select data-fmetric="' + w.id + '" style="max-width:260px"><option value="">Track with a stat…</option>' + Object.keys(FOCUS_METRICS).map(k => '<option value="' + k + '"' + (f && f.metric === k ? ' selected' : '') + '>' + esc(FOCUS_METRICS[k].label) + '</option>').join('') + '</select>' +
+        (tr ? '<span class="small">' + (tr.before != null ? 'Before: <b>' + esc(M.fmt(tr.before)) + '</b>' : 'No games before') + ' → ' + (tr.after != null ? 'since: <b>' + esc(M.fmt(tr.after)) + '</b> over ' + tr.nAfter + ' game' + (tr.nAfter === 1 ? '' : 's') : 'play a few games to see the change') +
+          (tr.better === true ? ' <span class="pill green">Improving</span>' : tr.better === false ? ' <span class="pill red">Not yet</span>' : '') + '</span>' : '') + '</div></div>' +
+        (tr && tr.pts.length >= 2 ? lineChart([{ name: M.label, pts: tr.pts.map(p => ({ y: p.y, short: fmtDate(String(p.at).slice(0, 10)).replace(/,.*$/, ''), label: fmtDate(String(p.at).slice(0, 10)) })) }], { h: 130, fmt: M.fmt, ref: tr.before, label: M.label }) : '') + '</div>';
+    }).join('');
+  $$('[data-fmetric]', box).forEach(s => s.onchange = async () => {
+    const id = Number(s.dataset.fmetric);
+    const res = s.value ? await sb.from('focus_metrics').upsert([{ work_on_id: id, user_id: S.me.id, metric: s.value, created_at: new Date().toISOString() }], { onConflict: 'work_on_id,user_id' })
+      : await sb.from('focus_metrics').delete().eq('work_on_id', id).eq('user_id', S.me.id);
+    if (res.error) { toast('Couldn\'t save: ' + res.error.message); return; }
+    toast(s.value ? 'Tracking ' + FOCUS_METRICS[s.value].label : 'Stopped tracking'); render();
+  });
+};
+
+// =============================================================== AGENTS: my agents, agent pool, per-agent fundamentals
+const AGENT_ROLE = { Astra: 'Controller', Breach: 'Initiator', Brimstone: 'Controller', Chamber: 'Sentinel', Clove: 'Controller', Cypher: 'Sentinel', Deadlock: 'Sentinel', Fade: 'Initiator',
+  Gekko: 'Initiator', Harbor: 'Controller', Hush: 'Duelist', Miks: 'Controller', Veto: 'Sentinel', Iso: 'Duelist', Jett: 'Duelist', 'KAY/O': 'Initiator', Killjoy: 'Sentinel', Neon: 'Duelist', Omen: 'Controller', Phoenix: 'Duelist', Raze: 'Duelist',
+  Reyna: 'Duelist', Sage: 'Sentinel', Skye: 'Initiator', Sova: 'Initiator', Tejo: 'Initiator', Viper: 'Controller', Vyse: 'Sentinel', Waylay: 'Duelist', Yoru: 'Duelist' };
+// A few agent-specific habits on top of the role's skills (Training path). Kept short so a coach can verify them in a scrim.
+const AGENT_TIPS = {
+  Astra: [['stars', 'Stars placed before the round', 'Put stars down in the buy phase so you can smoke both sites without walking.'], ['wall', 'Cosmic Divide on the take', 'Use the wall to cut a whole site or mid on executes and retakes.']],
+  Breach: [['stun', 'Stun for the entry', 'Fault Line on the angles your entry is about to swing, timed with their peek.'], ['flash', 'Flash through walls', 'Flashpoint through the wall so the entry can swing on it.']],
+  Brimstone: [['smokes', 'Three smokes on the execute', 'Land all smokes together on the call.'], ['molly', 'Post-plant molly lineup', 'One Incendiary lineup per site onto the spike.']],
+  Chamber: [['tp', 'Teleport escape', 'Place Rendezvous so you can take a pick and get out.'], ['op', 'Off-angle Tour De Force', 'Hold an off-angle, take one pick, then reposition.']],
+  Clove: [['afterdeath', 'Smoke after dying', 'Keep smoking for the team after you die.'], ['pickup', 'Pick-me-up after a kill', 'Use it to re-swing or rotate quickly, not to run in alone.']],
+  Cypher: [['trips', 'Trips on every site', 'A trip setup per site per map you can place in seconds.'], ['cam', 'Cam for info, not kills', 'Cam where the enemy gathers and call what you see.']],
+  Deadlock: [['sensor', 'Sonic Sensor on the choke', 'Place it where they have to walk to hit the site.'], ['wall', 'Barrier Mesh to block the take', 'Block the main entry when you are anchoring alone.']],
+  Fade: [['prowler', 'Prowler to clear close corners', 'Send Prowlers into corners before the entry swings.'], ['haunt', 'Haunt early for info', 'Throw Haunt at round start and call what it shows.']],
+  Gekko: [['pickup', 'Pick up your utility', 'Re-collect Wingman, Dizzy and Thrash every round you can.'], ['plant', 'Wingman plants and defuses', 'Use Wingman to plant or defuse while you hold.']],
+  Harbor: [['wall', 'High Tide to cross', 'Use the wall to cross open space on the take.'], ['cove', 'Cove for the plant or defuse', 'Keep Cove to protect the plant or the defuse.']],
+  Hush: [['flow', 'Flow in and out', 'Use Flow to take space or to escape after a pick, not to run into a crossfire.'], ['flash', 'Flashbulb for your own entry', 'Curve the flash so it pops as you swing.']],
+  Miks: [['smoke', 'Waveform smokes on the execute', 'Land smokes together on the call.'], ['pulse', 'M-pulse: stun or heal', 'Decide each round whether the team needs the concuss or the heal.']],
+  Veto: [['intercept', 'Interceptor before their execute', 'Place it where their key utility lands.'], ['node', 'Crosscut for a safe rotate', 'Set the node so you can get back to site fast.']],
+  Iso: [['shield', 'Double Tap before the duel', 'Activate it and take the fight while the shield is up.'], ['wall', 'Contingency on the take', 'Push the wall through the site to cross safely.']],
+  Jett: [['dash', 'Dash in, dash out', 'Keep dash to escape after the first kill.'], ['smoke', 'Updraft and smoke for angles', 'Use smokes to block one angle before you peek another.']],
+  'KAY/O': [['knife', 'Knife the site before the take', 'ZERO/point at round start or before the execute; call what it shows.'], ['flash', 'Pop flash for the entry', 'FLASH/drive timed with the entry swing.']],
+  Killjoy: [['setup', 'Turret and alarmbot setup', 'A setup per site that covers the flank or the main entry.'], ['lockdown', 'Lockdown for retakes', 'Use the ultimate to take a site back.']],
+  Neon: [['slide', 'Slide to finish the fight', 'Use slide to reposition or escape, not to run into three players.'], ['wall', 'Fast Lane on the take', 'Wall off the angles the team crosses.']],
+  Omen: [['oneway', 'One-way smokes', 'At least one one-way per site on each map in our pool.'], ['tp', 'Shrouded Step for off-angles', 'Teleport to an angle they don\'t expect, then fight.']],
+  Phoenix: [['flash', 'Self-flash entry', 'Curveball around the corner and swing on it.'], ['ult', 'Run It Back to take info', 'Use the ultimate to take space or info without the risk.']],
+  Raze: [['satchel', 'Satchel in, satchel out', 'Use satchels to enter fast and to get back to safety.'], ['nade', 'Boom Bot and nade to clear', 'Clear close corners with util before you swing.']],
+  Reyna: [['dismiss', 'Dismiss after every kill', 'Get out after a pick; don\'t stay for the second fight.'], ['leer', 'Leer before the duel', 'Throw Leer and take the fight while they\'re blinded.']],
+  Sage: [['wall', 'Wall to stop the push', 'Block the main choke on defense or boost to an off-angle.'], ['slow', 'Slow orbs to delay', 'Delay a push or a defuse with the slow orbs.']],
+  Skye: [['flash', 'Guiding Light for the entry', 'Pop the flash when the entry swings, and call it.'], ['dog', 'Trailblazer to clear', 'Clear close angles with the dog before the take.']],
+  Sova: [['recon', 'Recon before every take', 'Shoot a recon dart before the team executes; call how many it hits.'], ['drone', 'Drone to clear and tag', 'Clear the angle the entry is going to swing.']],
+  Tejo: [['drone', 'Stealth Drone for info', 'Drone the site and call what you see before the take.'], ['salvo', 'Guided Salvo post-plant', 'Use Guided Salvo to stop the defuse.']],
+  Viper: [['wall', 'Toxic Screen lineups', 'A wall lineup for every site on each map in our pool.'], ['molly', 'Snake Bite post-plant', 'Molly the spike to stop the defuse.']],
+  Vyse: [['razor', 'Razorvine on the choke', 'Slow the push where they have to walk.'], ['shear', 'Shear to split the push', 'Trap the first player in and isolate them.']],
+  Waylay: [['lightspeed', 'Lightspeed in and out', 'Take the fight and get out with your movement.'], ['refract', 'Refract to undo a bad peek', 'Use Refract to get back to safety after a pick.']],
+  Yoru: [['tp', 'Gatecrash fakes and flanks', 'Use teleport to fake or take a flank, not to run in alone.'], ['flash', 'Blindside off a wall', 'Bounce the flash so it pops when the entry swings.']]
+};
+const POOL_LEVEL = { main: ['Main', 'green'], playable: ['Playable', ''], learning: ['Learning', 'yellow'] };
+function agentStats(games) {
+  const by = new Map();
+  games.filter(g => RIOT_STD.includes(g.queue || '') && g.agent).forEach(g => {
+    const a = by.get(g.agent) || { agent: g.agent, games: 0, won: 0, decided: 0, kills: 0, deaths: 0, score: 0, rounds: 0, fk: 0, fd: 0, maps: new Map() };
+    a.games++; if (g.won != null) { a.decided++; if (g.won) a.won++; }
+    a.kills += g.kills || 0; a.deaths += g.deaths || 0; a.score += g.score || 0; a.rounds += g.rounds || 0; a.fk += g.first_kills || 0; a.fd += g.first_deaths || 0;
+    const m = a.maps.get(g.map || '?') || { map: g.map || '?', games: 0, won: 0, decided: 0, kills: 0, deaths: 0 };
+    m.games++; if (g.won != null) { m.decided++; if (g.won) m.won++; } m.kills += g.kills || 0; m.deaths += g.deaths || 0; a.maps.set(m.map, m);
+    by.set(g.agent, a);
+  });
+  return Array.from(by.values()).sort((x, y) => y.games - x.games);
+}
+PAGES.agents = async function (el) {
+  const parts = location.hash.split('/'); const sub = parts[2] || 'mine'; const agentName = sub === 'a' ? decodeURIComponent(parts[3] || '') : '';
+  const [{ data: games }, { data: pool }, team] = await Promise.all([
+    sb.from('riot_matches').select('started_at,queue,agent,map,won,kills,deaths,score,rounds,first_kills,first_deaths').eq('user_id', S.me.id).order('started_at', { ascending: false }).limit(300),
+    sb.from('agent_pool').select('*').then(x => x, () => ({ data: [] })),
+    teamPlayers()
+  ]);
+  const stats = agentStats(games || []), poolRows = pool || [];
+  const myPool = new Map(poolRows.filter(x => x.user_id === S.me.id).map(x => [x.agent, x.level]));
+  const tab = (k, l) => '<a href="#/agents/' + k + '" class="' + (sub === k ? 'active' : '') + '">' + esc(l) + '</a>';
+  const levelSel = a => '<select data-pool="' + esc(a) + '"><option value="">Not in my pool</option>' + Object.keys(POOL_LEVEL).map(k => '<option value="' + k + '"' + (myPool.get(a) === k ? ' selected' : '') + '>' + POOL_LEVEL[k][0] + '</option>').join('') + '</select>';
+  let body = '';
+  if (sub === 'a' && agentName) {
+    const s = stats.find(x => x.agent === agentName), role = AGENT_ROLE[agentName] || 'Flex';
+    const prog = await db.list('skill_progress', { eq: { user_id: S.me.id }, limit: 2000 }).catch(() => []);
+    const lineups = can('playbook') ? (await db.list('lineups', { limit: 1000 }).catch(() => [])).filter(l => String(l.agent || '').toLowerCase() === agentName.toLowerCase()) : [];
+    const mineL = lineups.length ? await sb.from('lineup_learned').select('lineup_id').eq('user_id', S.me.id).then(x => x.data || [], () => []) : [];
+    const learned = lineups.filter(l => mineL.some(x => x.lineup_id === l.id)).length;
+    const items = (AGENT_TIPS[agentName] || []).map(t => ['Agent:' + agentName + ':' + t[0], t[1], t[2]]).concat((PATHS[role] || []).map(t => [role + ':' + t[0], t[1], t[2]]));
+    body = '<div class="row spread" style="flex-wrap:wrap;gap:10px;margin-bottom:12px"><div><h2 style="margin:0">' + esc(agentName) + ' ' + rolePill(role) + '</h2></div><div class="row" style="gap:8px"><span class="small muted">My pool:</span>' + levelSel(agentName) + '</div></div>' +
+      (s ? '<div class="kpis">' + kpi(s.games, 'Games') + kpi(s.decided ? pct(s.won / s.decided) : '–', 'Win %') + kpi(num(s.deaths ? s.kills / s.deaths : s.kills, 2), 'K/D') + kpi(s.rounds ? Math.round(s.score / s.rounds) : '–', 'ACS') + kpi(s.rounds ? (s.fk / s.rounds).toFixed(2) + ' / ' + (s.fd / s.rounds).toFixed(2) : '–', 'First kills / deaths per round') + '</div>' +
+        panel('By map', '', '<div class="tablewrap"><table><thead><tr><th>Map</th><th class="num">Games</th><th class="num">Win %</th><th class="num">K/D</th></tr></thead><tbody>' + Array.from(s.maps.values()).sort((a, b) => b.games - a.games).map(m => '<tr><td><b>' + esc(m.map) + '</b></td><td class="num">' + m.games + '</td><td class="num">' + (m.decided ? pct(m.won / m.decided) : '–') + '</td><td class="num">' + num(m.deaths ? m.kills / m.deaths : m.kills, 2) + '</td></tr>').join('') + '</tbody></table></div>')
+        : '<p class="muted small">No 5v5 games on ' + esc(agentName) + ' in your recent Riot games yet.</p>') +
+      panel('Fundamentals', '<a class="small" href="#/paths">All skills →</a>', '<p class="small muted" style="margin-top:0">' + esc(agentName) + ' habits first, then the ' + esc(role) + ' skills. Mark what you\'re practising; your coach verifies it after seeing it in a scrim.</p>' +
+        items.map(([k, t, d]) => { const x = prog.find(y => y.skill === k) || {}; const state = x.verified ? 'verified' : x.status === 'I can do it' ? 'can' : x.status ? 'practising' : 'todo';
+          return '<div class="skill ' + state + '"><div class="sk-ic">' + (state === 'verified' ? '★' : state === 'can' ? '✓' : state === 'practising' ? '…' : '') + '</div><div class="grow"><b>' + esc(t) + '</b><div class="small muted">' + esc(d) + '</div></div>' +
+            '<div class="row" style="gap:6px">' + (x.verified ? '<span class="pill green">★ Coach verified</span>' : '<select class="agsk" data-k="' + esc(k) + '"><option value="">Not started</option><option' + (x.status === 'Practising' ? ' selected' : '') + '>Practising</option><option' + (x.status === 'I can do it' ? ' selected' : '') + '>I can do it</option></select>') + '</div></div>'; }).join('')) +
+      (can('playbook') ? panel('Lineups', '<a class="small" href="#/lineups">Lineup library →</a>', lineups.length ? '<p style="margin:0">' + lineups.length + ' lineup' + (lineups.length === 1 ? '' : 's') + ' for ' + esc(agentName) + ' in the library' + (learned ? ', ' + learned + ' learned' : '') + '.</p>' : '<p class="small muted" style="margin:0">No ' + esc(agentName) + ' lineups in the library yet.</p>') : '');
+  } else if (sub === 'pool') {
+    const people = team.players.filter(p => p.user_id);
+    const agents = AGENTS.filter(a => poolRows.some(x => x.agent === a));
+    body = '<p class="small muted">Who can play what. Each player sets their own pool on the Mine tab. Use it to build comps and plan subs.</p>' + (agents.length && people.length ?
+      '<div class="tablewrap"><table><thead><tr><th>Agent</th>' + people.map(p => '<th>' + esc(p.name) + '</th>').join('') + '</tr></thead><tbody>' +
+      ['Duelist', 'Initiator', 'Controller', 'Sentinel'].flatMap(role => agents.filter(a => AGENT_ROLE[a] === role).map(a => '<tr><td><b>' + esc(a) + '</b> <span class="small muted">' + role + '</span></td>' +
+        people.map(p => { const x = poolRows.find(y => y.user_id === p.user_id && y.agent === a); return '<td>' + (x ? '<span class="pill ' + POOL_LEVEL[x.level][1] + '">' + POOL_LEVEL[x.level][0] + '</span>' : '') + '</td>'; }).join('') + '</tr>')).join('') +
+      '</tbody></table></div>' + (() => { const thin = ['Duelist', 'Initiator', 'Controller', 'Sentinel'].filter(role => !poolRows.some(x => x.level === 'main' && AGENT_ROLE[x.agent] === role)); return thin.length ? '<p class="small"><span class="pill yellow">Gap</span> Nobody mains a ' + thin.join(', ') + ' yet.</p>' : ''; })()
+      : empty('No agent pools yet. Each player adds theirs on the Mine tab.'));
+  } else {
+    const played = new Set(stats.map(s => s.agent));
+    body = '<p class="small muted">From your 5v5 Riot games. Set each agent as Main, Playable or Learning so the team can build comps around you. Click an agent for its fundamentals and map stats.</p>' +
+      (stats.length ? '<div class="tablewrap"><table><thead><tr><th>Agent</th><th class="num">Games</th><th class="num">Win %</th><th class="num">K/D</th><th class="num">ACS</th><th class="num">FK / FD per round</th><th>My pool</th></tr></thead><tbody>' +
+        stats.map(s => '<tr><td><a href="#/agents/a/' + encodeURIComponent(s.agent) + '"><b>' + esc(s.agent) + '</b></a> ' + rolePill(AGENT_ROLE[s.agent] || '') + '</td><td class="num">' + s.games + '</td><td class="num">' + (s.decided ? pct(s.won / s.decided) : '–') + '</td><td class="num">' + num(s.deaths ? s.kills / s.deaths : s.kills, 2) + '</td><td class="num">' + (s.rounds ? Math.round(s.score / s.rounds) : '–') + '</td><td class="num">' + (s.rounds ? (s.fk / s.rounds).toFixed(2) + ' / ' + (s.fd / s.rounds).toFixed(2) : '–') + '</td><td>' + levelSel(s.agent) + '</td></tr>').join('') + '</tbody></table></div>'
+        : empty('No Riot games yet. Link your Riot ID on the Account page.', '<a class="btn small" href="#/account">Link Riot account</a>')) +
+      panel('Other agents', '', '<div class="row" style="gap:6px;flex-wrap:wrap">' + AGENTS.filter(a => !played.has(a)).map(a => '<a class="pill" href="#/agents/a/' + encodeURIComponent(a) + '">' + esc(a) + (myPool.has(a) ? ' · ' + POOL_LEVEL[myPool.get(a)][0] : '') + '</a>').join('') + '</div>');
+  }
+  el.innerHTML = '<div class="page-h"><div><h1>Agents</h1><p class="muted">Get better on your agents: your stats on each one, the habits that matter, and the team\'s agent pool.</p></div></div>' +
+    '<div class="tabs">' + tab('mine', 'Mine') + tab('pool', 'Team agent pool') + (agentName ? '<a class="active" href="#/agents/a/' + encodeURIComponent(agentName) + '">' + esc(agentName) + '</a>' : '') + '</div>' + body;
+  $$('[data-pool]', el).forEach(s => s.onchange = async () => {
+    const a = s.dataset.pool;
+    const res = s.value ? await sb.from('agent_pool').upsert([{ user_id: S.me.id, agent: a, level: s.value }], { onConflict: 'user_id,agent' }) : await sb.from('agent_pool').delete().eq('user_id', S.me.id).eq('agent', a);
+    toast(res.error ? 'Couldn\'t save: ' + res.error.message : 'Saved');
+  });
+  $$('.agsk', el).forEach(s => s.onchange = async () => {
+    const k = s.dataset.k, prog = await db.list('skill_progress', { eq: { user_id: S.me.id, skill: k } }).catch(() => []), x = prog[0];
+    const res = !s.value ? (x ? await sb.from('skill_progress').delete().eq('id', x.id) : { error: null })
+      : x ? await sb.from('skill_progress').update({ status: s.value }).eq('id', x.id) : await sb.from('skill_progress').insert([{ user_id: S.me.id, skill: k, status: s.value }]);
+    toast(res.error ? res.error.message : 'Saved'); if (!res.error) render();
+  });
+};
+
+// Agent habits a player marked on the Agents page, shown on Training path so the coach can verify them too.
+const _pathsAgents = PAGES.paths;
+PAGES.paths = async function (el) {
+  await _pathsAgents(el);
+  if (S.route !== 'paths' || !el.isConnected) return;
+  const sub = location.hash.split('/')[2] || (isStaff() && !S.me.ign ? 'team' : 'me');
+  if (sub === 'team') return;
+  const uid = sub === 'me' ? S.me.id : sub;
+  const rows = (await db.list('skill_progress', { eq: { user_id: uid }, limit: 2000 }).catch(() => [])).filter(x => String(x.skill).startsWith('Agent:'));
+  if (!rows.length) return;
+  const label = k => { const [, a, key] = String(k).split(':'); const t = (AGENT_TIPS[a] || []).find(x => x[0] === key); return [a, t ? t[1] : key, t ? t[2] : '']; };
+  const box = document.createElement('section'); box.className = 'card panel';
+  box.innerHTML = '<div class="card-h"><h2>Agent habits</h2><a class="small" href="#/agents">Agents →</a></div>' + rows.map(x => { const [a, t, d] = label(x.skill);
+    const state = x.verified ? 'verified' : x.status === 'I can do it' ? 'can' : 'practising';
+    return '<div class="skill ' + state + '"><div class="sk-ic">' + (state === 'verified' ? '★' : state === 'can' ? '✓' : '…') + '</div><div class="grow"><b>' + esc(a) + ': ' + esc(t) + '</b><div class="small muted">' + esc(d) + ' · ' + esc(x.status) + '</div></div>' +
+      (isStaff() ? '<button class="btn small ' + (x.verified ? '' : 'ghost') + '" data-agver="' + x.id + '">' + (x.verified ? '★ Verified' : 'Verify (seen in scrim)') + '</button>' : x.verified ? '<span class="pill green">★ Coach verified</span>' : '') + '</div>'; }).join('');
+  el.appendChild(box);
+  $$('[data-agver]', box).forEach(b => b.onclick = async () => { const x = rows.find(y => y.id === Number(b.dataset.agver)); const { error } = await sb.from('skill_progress').update({ verified: !x.verified, verified_by: S.me.id }).eq('id', x.id); toast(error ? error.message : 'Saved'); render(); });
 };
 
 // expose pure helpers for tests

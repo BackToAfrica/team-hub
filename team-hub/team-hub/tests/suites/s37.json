@@ -1,0 +1,169 @@
+[
+ {
+  "go": "file:///home/claude/teamapp-test/index.html?as=u-coach#/home",
+  "wait": 3500
+ },
+ {
+  "js": "[document.querySelectorAll('#sidebar .nav a').length, [...document.querySelectorAll('#sidebar .nav-g')].map(x=>x.textContent).join('|')]",
+  "print": true
+ },
+ {
+  "js": "location.hash='#/reviews'",
+  "wait": 2500
+ },
+ {
+  "js": "[...document.querySelectorAll('.hubtabs a')].map(a=>a.textContent).join(',')",
+  "print": true
+ },
+ {
+  "js": "location.hash='#/clips'",
+  "wait": 2000
+ },
+ {
+  "js": "[document.querySelector('.hubtabs a.active')&&document.querySelector('.hubtabs a.active').textContent, document.querySelector('#sidebar a.active')&&document.querySelector('#sidebar a.active').textContent]",
+  "print": true
+ },
+ {
+  "js": "location.hash='#/prep'",
+  "wait": 2500
+ },
+ {
+  "js": "[...document.querySelectorAll('.hubtabs a')].map(a=>a.textContent).join(',')",
+  "print": true
+ },
+ {
+  "js": "(function(){const D=window.__MOCKDB__;const now=Date.now();D.scrims=(D.scrims||[]).concat([{id:7001,team_id:1,starts_at:new Date(now+86400000).toISOString(),opponent:'Rivals',maps:'Haven',status:'Planned'},{id:7002,team_id:1,starts_at:new Date(now-5*3600000).toISOString(),opponent:'Old Foes',maps:'Bind',status:'Planned'}]);return D.scrims.length})()"
+ },
+ {
+  "js": "location.hash='#/schedule'",
+  "wait": 2500
+ },
+ {
+  "js": "document.querySelector('.scrimloop')?document.querySelector('.scrimloop').innerText.replace(/\\s+/g,' ').slice(0,300):'no panel'",
+  "print": true
+ },
+ {
+  "shot": "v2-schedule-coach.png",
+  "full": true
+ },
+ {
+  "js": "location.hash='#/health'",
+  "wait": 2500
+ },
+ {
+  "js": "location.hash='#/agents'",
+  "wait": 2500
+ },
+ {
+  "js": "document.querySelector('#main').innerText.replace(/\\s+/g,' ').slice(0,300)",
+  "print": true
+ },
+ {
+  "go": "file:///home/claude/teamapp-test/index.html?as=u-fear#/home",
+  "wait": 3500
+ },
+ {
+  "js": "(function(){const D=window.__MOCKDB__;const now=Date.now();D.scrims=(D.scrims||[]).concat([{id:7001,team_id:1,starts_at:new Date(now+86400000).toISOString(),opponent:'Rivals',maps:'Haven',status:'Planned'},{id:7002,team_id:1,starts_at:new Date(now-5*3600000).toISOString(),opponent:'Old Foes',maps:'Bind',status:'Planned'}]);return D.scrims.length})()"
+ },
+ {
+  "js": "location.hash='#/schedule'",
+  "wait": 2500
+ },
+ {
+  "js": "(async()=>{const b=document.querySelector('[data-rsvp=\"7001:in\"]'); if(!b) return 'no rsvp btn'; b.click(); await new Promise(r=>setTimeout(r,800)); return [JSON.stringify(window.__MOCKDB__.scrim_rsvp), document.querySelector('.scrimloop').innerText.replace(/\\s+/g,' ').slice(0,200)]})()",
+  "print": true,
+  "wait": 800
+ },
+ {
+  "js": "(async()=>{const f=document.querySelector('[data-fb=\"7002\"]'); if(!f) return 'no fb form'; f.querySelector('input[value=\"4\"]').checked=true; f.good.value='Good trades'; f.fix.value='Late rotates'; f.requestSubmit(); await new Promise(r=>setTimeout(r,800)); return JSON.stringify(window.__MOCKDB__.scrim_feedback)})()",
+  "print": true,
+  "wait": 800
+ },
+ {
+  "shot": "v2-schedule-player.png",
+  "full": true
+ },
+ {
+  "js": "location.hash='#/agents'",
+  "wait": 3000
+ },
+ {
+  "js": "document.querySelector('#main').innerText.replace(/\\s+/g,' ').slice(0,400)",
+  "print": true
+ },
+ {
+  "js": "(async()=>{const s=document.querySelector('[data-pool]'); if(!s) return 'no pool select'; s.value='main'; s.dispatchEvent(new Event('change')); await new Promise(r=>setTimeout(r,600)); return JSON.stringify(window.__MOCKDB__.agent_pool)})()",
+  "print": true,
+  "wait": 600
+ },
+ {
+  "shot": "v2-agents-mine.png",
+  "full": true
+ },
+ {
+  "js": "location.hash='#/agents/pool'",
+  "wait": 2500
+ },
+ {
+  "js": "document.querySelector('#main').innerText.replace(/\\s+/g,' ').slice(0,300)",
+  "print": true
+ },
+ {
+  "js": "location.hash='#/agents/a/Sova'",
+  "wait": 2500
+ },
+ {
+  "js": "(async()=>{const s=document.querySelector('.agsk'); if(!s) return 'no skill select: '+document.querySelector('#main').innerText.slice(0,200); s.value='Practising'; s.dispatchEvent(new Event('change')); await new Promise(r=>setTimeout(r,600)); return JSON.stringify((window.__MOCKDB__.skill_progress||[]).filter(x=>String(x.skill).startsWith('Agent:')))})()",
+  "print": true,
+  "wait": 600
+ },
+ {
+  "shot": "v2-agent-sova.png",
+  "full": true
+ },
+ {
+  "js": "location.hash='#/paths'",
+  "wait": 2500
+ },
+ {
+  "js": "document.querySelector('#main').innerText.includes('Agent habits')",
+  "print": true
+ },
+ {
+  "js": "location.hash='#/workon'",
+  "wait": 3000
+ },
+ {
+  "js": "document.querySelector('#main').innerText.replace(/\\s+/g,' ').slice(0,300)",
+  "print": true
+ },
+ {
+  "shot": "v2-workon.png",
+  "full": true
+ },
+ {
+  "js": "location.hash='#/games'",
+  "wait": 3000
+ },
+ {
+  "js": "location.hash='#/reviews'",
+  "wait": 2500
+ },
+ {
+  "js": "[document.querySelector('#myvod')?'upload btn':'no upload btn', [...document.querySelectorAll('.hubtabs a')].map(a=>a.textContent).join(',')]",
+  "print": true
+ },
+ {
+  "size": [
+   390,
+   844
+  ]
+ },
+ {
+  "js": "location.hash='#/prep'",
+  "wait": 2500
+ },
+ {
+  "shot": "v2-mobile-prep.png"
+ }
+]
