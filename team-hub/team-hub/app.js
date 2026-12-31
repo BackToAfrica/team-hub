@@ -4495,10 +4495,16 @@ const _gamesPage = PAGES.games;
 PAGES.games = async function (el) {
   await _gamesPage(el);
   if (S.route !== 'games' || !el.isConnected) return;
-  const { data } = await sb.from('riot_matches').select('map,events,queue').eq('user_id', S.me.id).order('started_at', { ascending: false }).limit(60);
-  const ev = (data || []).flatMap(m => (m.events || []).map(e => ({ map: e[0], side: e[1], k: e[2] === 'k', player: 'Me', enemy: 'enemy', x: e[3], y: e[4], ox: e[5], oy: e[6], fb: !!e[7], w: '', agent: e[8] })));
+  // Only real 5v5 games (no Skirmish, Deathmatch, Team DM or arcade modes), on maps that have a minimap
+  const [{ data }, cals] = await Promise.all([
+    sb.from('riot_matches').select('map,events,queue').eq('user_id', S.me.id).in('queue', RIOT_STD).order('started_at', { ascending: false }).limit(300),
+    valMaps()
+  ]);
+  const hasCals = Object.keys(cals || {}).length > 0;
+  const ev = (data || []).flatMap(m => (m.events || []).map(e => ({ map: e[0], side: e[1], k: e[2] === 'k', player: 'Me', enemy: 'enemy', x: e[3], y: e[4], ox: e[5], oy: e[6], fb: !!e[7], w: '', agent: e[8] })))
+    .filter(e => !hasCals || cals[String(e.map || '').toLowerCase()]);
   const box = document.createElement('div'); box.className = 'card'; box.style.marginTop = '16px';
-  box.innerHTML = '<h2>Where I fight</h2><p class="small muted" style="margin-top:0">From your recent Riot games: where you stood for each kill (green) and death (red). Look for spots where you keep dying.</p><div class="mykm"></div>';
+  box.innerHTML = '<h2>Where I fight</h2><p class="small muted" style="margin-top:0">From your 5v5 Riot games (Competitive, Unrated, Premier, Swiftplay and customs): where you stood for each kill (green) and death (red). Look for spots where you keep dying. Skirmish, Deathmatch and other modes aren\'t counted.</p><div class="mykm"></div>';
   el.appendChild(box);
   killMapView($('.mykm', box), ev, { state: { map: '', side: '', who: 'both', player: '', fb: false, lines: false, heat: true, view: 'us' }, usLabel: 'Where I stood', themLabel: 'Where my opponent stood', allLabel: 'Me', empty: 'No positions yet. Link your Riot ID (Account page); your next games fill this in.' });
 };
