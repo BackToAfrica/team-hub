@@ -919,12 +919,14 @@ PAGES.home = async function (el) {
   const anns = ann.slice().sort((a, b) => (b.pinned ? 1 : 0) - (a.pinned ? 1 : 0) || String(b.created_at).localeCompare(String(a.created_at)))
     .filter(a => { const k = (a.title || '') + '|' + (a.body || ''); if (seen.has(k)) return false; seen.add(k); return true; });
 
-  const hero = '<div class="hero"><div class="grow"><div class="eyebrow">' + esc(teamName()) + (S.team && S.team.tag && S.team.tag.toLowerCase() !== teamName().toLowerCase() ? ' · ' + esc(S.team.tag) : '') + '</div>' +
-    '<h1>Welcome to the team, ' + esc(firstName(me)) + '!</h1><p>' +
+  const hr = new Date().getHours(), greet = hr < 5 ? 'Late session' : hr < 12 ? 'Good morning' : hr < 18 ? 'Good afternoon' : 'Good evening';
+  const hstat = (v, l) => '<div><b>' + esc(String(v)) + '</b><span>' + esc(l) + '</span></div>';
+  const hero = '<header class="home-head"><div class="grow"><div class="home-date">' + esc(new Date().toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' })) + ' · ' + esc(teamName()) + '</div>' +
+    '<h1>' + greet + ', ' + esc(firstName(me)) + '</h1><p>' +
     (coach ? (joined.length ? doneCount + ' of ' + joined.length + ' players have checked in today.' : 'Add your players and send them the invite link to get started.')
       : doneToday ? 'Today\'s check-in is done — nice work. Keep the streak going.' : 'Start with today\'s check-in below. It takes about 30 seconds.') + '</p></div>' +
-    '<div class="hero-stats">' + (doCheckin ? statLine(streak, streak === 1 ? 'day streak' : 'day streak') : '') + statLine(players.length, 'players') +
-    (coach ? statLine(joined.length ? Math.round(doneCount / joined.length * 100) + '%' : '–', 'checked in today') : '') + '</div></div>';
+    '<div class="home-stats">' + (doCheckin ? hstat(streak, 'day streak') : '') + hstat(players.length, 'players') +
+    (coach ? hstat(joined.length ? Math.round(doneCount / joined.length * 100) + '%' : '–', 'checked in today') : '') + '</div></header>';
 
   // coach: today's check-ins
   let coachHtml = '';
@@ -1009,8 +1011,7 @@ PAGES.home = async function (el) {
       '</div></section>';
   }
   const ciHtml = doCheckin ? panel('Today\'s check-in', '<span class="muted small">' + new Date().toLocaleDateString(undefined, { weekday: 'long', month: 'short', day: 'numeric' }) + '</span>', '<div id="ci-box"><p class="muted">Loading…</p></div>', 'ci-panel') : '';
-  el.innerHTML = '<div class="home-dashboard"><div class="home-topline"><div><div class="eyebrow">TEAM OPERATIONS / OVERVIEW</div><div class="home-date">' + new Date().toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' }) + '</div></div><div class="home-live"><span></span> TEAM SPACE ACTIVE</div></div>' +
-    hero.replace('class="hero"', 'class="hero home-hero"') + performanceHtml +
+  el.innerHTML = '<div class="home-dashboard">' + hero + performanceHtml +
     '<div class="home-section-label"><span>YOUR TEAM WORKSPACE</span><i></i></div>' +
     (coach ? coachOpsHtml : playerGrowthHtml) + '<div class="home-grid"><div class="col">' + (coach ? focusHtml : '') + coachHtml + ciHtml + '</div><div class="col">' + schedHtml + (coach ? '' : focusHtml) + '<div id="home-onboard"></div><div id="home-goals"></div><div id="home-practice"></div>' + annHtml + statsHtml + rosterHtml + '</div></div></div>';
   homePractice($('#home-practice', el)).catch(() => {});
@@ -4988,7 +4989,7 @@ const _homeLoop = PAGES.home;
 PAGES.home = async function (el) {
   await _homeLoop(el);
   if (S.route !== 'home' || !el.isConnected) return;
-  await scrimLoopPanel(el, { after: $('.hero', el) }).catch(err => console.warn('scrims', err));
+  await scrimLoopPanel(el, { after: $('.home-head', el) }).catch(err => console.warn('scrims', err));
 };
 const _schedLoop = PAGES.schedule;
 PAGES.schedule = async function (el) {

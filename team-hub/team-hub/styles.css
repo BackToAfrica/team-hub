@@ -1020,3 +1020,27 @@ details.item > summary, details > summary { cursor: pointer; }
 .btn.danger, .btn.danger:not(.ghost) { background: transparent; border: 1px solid rgba(255,70,85,.45); color: var(--accent-2); }
 .btn.danger:hover, .btn.danger:not(.ghost):hover { background: var(--accent-soft); color: #fff; }
 input[type=checkbox], input[type=radio] { accent-color: var(--accent); }
+
+/* Home header: greeting + scoreboard strip, no hero card */
+.home-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 28px; padding: 2px 0 22px; margin-bottom: 22px; border-bottom: 1px solid var(--line); }
+.home-head .home-date { font: 500 .82rem/1.4 var(--font-ui); color: var(--muted); letter-spacing: 0; }
+.home-head h1 { font: 600 2.9rem/1 var(--font-display); margin: 6px 0 8px; letter-spacing: .005em; }
+.home-head p { margin: 0; color: var(--muted); max-width: 60ch; }
+.home-stats { display: flex; flex-shrink: 0; }
+.home-stats > div { display: flex; flex-direction: column; align-items: flex-start; padding: 0 0 2px 22px; margin-left: 22px; border-left: 1px solid var(--line); min-width: 78px; }
+.home-stats > div:first-child { margin-left: 0; }
+.home-stats b { font: 600 2.1rem/1 var(--font-display); color: var(--text); font-variant-numeric: tabular-nums; }
+.home-stats span { font-size: .74rem; color: var(--muted); margin-top: 4px; white-space: nowrap; }
+.home-dashboard > .home-topline { display: none; }
+@media (max-width: 860px) {
+  .home-head { flex-direction: column; align-items: flex-start; gap: 16px; }
+  .home-head h1 { font-size: 2.2rem; }
+  .home-stats > div { padding-left: 16px; margin-left: 16px; min-width: 0; }
+}
+/* Stat strips inside a card: one divided row, not cards in cards */
+.command-kpis, .coach-actions, .growth-metrics { gap: 1px !important; background: var(--line); border: 1px solid var(--line); border-radius: var(--radius-sm); overflow: hidden; }
+.command-kpis .command-stat, .coach-actions a, .growth-metrics a { background: var(--panel) !important; border: 0 !important; border-radius: 0 !important; }
+.coach-actions a:hover, .growth-metrics a:hover { background: var(--panel-2) !important; }
+.command-empty { border: 1px dashed var(--line-2); border-radius: var(--radius-sm); background: transparent; }
+.coach-actions a *, .growth-metrics a *, .qa *, .home-grid .qa * { text-decoration: none; }
+.coach-actions a, .growth-metrics a { text-decoration: none; }
