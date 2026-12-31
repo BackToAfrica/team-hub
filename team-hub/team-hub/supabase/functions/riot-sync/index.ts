@@ -259,6 +259,77 @@ function sideIn(team: string, i: number) {
   return atk ? "A" : "D";
 }
 
+// ---------------------------------------------------------------- match replays (from a .vrf file's match ID)
+// A compact copy of one match for the 2D round viewer: players, every kill with all ten positions and view
+// directions, plants/defuses, and per-round shots, damage, economy and ability casts.
+const xy = (l: any) => (l && l.x != null && l.y != null ? [rnd(l.x), rnd(l.y)] : null);
+const plocs = (arr: any[]) => (arr || []).map((pl: any) => {
+  const L = pl.location || pl.player_location; if (!L) return null;
+  const vr = Number(pl.view_radians ?? pl.viewRadians ?? 0);
+  return [pidOf(pl.player || pl), rnd(L.x), rnd(L.y), Math.round(vr * 1000) / 1000];
+}).filter(Boolean);
+const evOf = (e: any) => e && (e.round_time_in_ms != null || e.location || e.player) ? {
+  t: Number(e.round_time_in_ms ?? e.time_in_round_in_ms ?? 0), s: e.site ? String(e.site).toUpperCase() : null, at: xy(e.location),
+  by: pidOf(e.player || e.planted_by || e.defused_by || {}), pl: plocs(e.player_locations),
+} : null;
+const num = (v: any) => (v == null || isNaN(Number(v)) ? 0 : Number(v));
+export function normalizeReplay(m: any, region: string) {
+  const md = m.metadata || {};
+  const kills: any[] = (m.kills || []).filter((k: any) => k?.killer && k?.victim);
+  const base = roundBase(kills);
+  return {
+    v: 1, region, match_id: md.match_id || md.matchid, map: md.map?.name || md.map || null, map_id: md.map?.id || null,
+    started_at: md.started_at || null, length_ms: md.game_length_in_ms || null, queue: md.queue?.name || md.queue?.id || md.mode || null,
+    version: md.game_version || null,
+    teams: (m.teams || []).map((t: any) => ({ t: String(t.team_id ?? t.team ?? ""), w: num(t.rounds?.won ?? t.rounds_won), l: num(t.rounds?.lost ?? t.rounds_lost) })),
+    players: (m.players || []).map((p: any) => {
+      const st = p.stats || {};
+      return { id: pidOf(p), n: p.name || "", tg: p.tag || "", t: teamOf(p), a: p.agent?.name || p.character || "", ai: p.agent?.id || "", party: p.party_id || null,
+        rank: p.tier?.name || null, s: num(st.score), k: num(st.kills), d: num(st.deaths), as: num(st.assists), hs: num(st.headshots), bs: num(st.bodyshots), ls: num(st.legshots),
+        dd: num(st.damage?.dealt ?? p.damage_made), dr: num(st.damage?.received ?? p.damage_received),
+        ab: (() => { const c = p.ability_casts || {}; return [num(c.grenade ?? c.grenade_cast ?? c.c_cast), num(c.ability1 ?? c.ability_1 ?? c.q_cast), num(c.ability2 ?? c.ability_2 ?? c.e_cast), num(c.ultimate ?? c.x_cast)]; })() };
+    }),
+    rounds: (m.rounds || []).map((r: any) => ({
+      w: String(r.winning_team ?? r.winning_team_id ?? ""), e: r.result || r.end_type || "", c: r.ceremony || "",
+      pl: evOf(r.plant || r.plant_events), df: evOf(r.defuse || r.defuse_events),
+      ps: (r.stats || r.player_stats || []).map((s: any) => {
+        const v = s.stats || s; const ec = s.economy || {}; const ab = s.ability_casts || {};
+        return { id: pidOf(s.player || s), s: num(v.score), k: num(v.kills), hs: num(v.headshots), bs: num(v.bodyshots), ls: num(v.legshots),
+          dmg: (s.damage_events || []).map((d: any) => [pidOf(d.player || d.receiver || d), num(d.damage), num(d.headshots), num(d.bodyshots), num(d.legshots)]),
+          lv: num(ec.loadout_value), rem: num(ec.remaining), sp: num(ec.spent), wp: ec.weapon?.name || null, ar: ec.armor?.name || null,
+          ab: [num(ab.grenade ?? ab.grenade_casts), num(ab.ability_1 ?? ab.ability1 ?? ab.ability1_casts), num(ab.ability_2 ?? ab.ability2 ?? ab.ability2_casts), num(ab.ultimate ?? ab.ultimate_casts)],
+          afk: s.was_afk ? 1 : 0 };
+      }),
+    })),
+    kills: kills.map((k: any) => ({
+      r: Number(k.round) - base, t: num(k.time_in_round_in_ms), k: pidOf(k.killer), v: pidOf(k.victim), as: (k.assistants || []).map((a: any) => pidOf(a.player || a)),
+      w: k.weapon?.name || k.damage_weapon_name || "", wt: k.weapon?.type || "", sec: k.secondary_fire_mode ? 1 : 0,
+      vl: xy(k.location || k.victim_death_location), pl: plocs(k.player_locations || k.player_locations_on_kill),
+    })).sort((a: any, b: any) => a.r - b.r || a.t - b.t),
+  };
+}
+const MATCH_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+async function importReplay(admin: SupabaseClient, teamId: number, uid: string, matchId: string) {
+  const { data: mine } = await admin.from("riot_links").select("region").eq("user_id", uid).maybeSingle();
+  const order = [...new Set([mine?.region, "na", "eu", "ap", "kr", "latam", "br"].filter(Boolean))] as string[];
+  let match: any = null, region = "", lastErr = "";
+  for (const r of order) {
+    try { const res = await henrik(`/valorant/v4/match/${r}/${matchId}`); if (!res.notFound && res.body?.data) { match = res.body.data; region = r; break; } }
+    catch (e) { lastErr = e instanceof Error ? e.message : String(e); if (/rate limit/i.test(lastErr)) throw e; }
+  }
+  if (!match) throw new Error("Riot doesn't have this game. Replays only work for games from the last few weeks." + (lastErr ? " (" + lastErr + ")" : ""));
+  const data = normalizeReplay(match, region);
+  const linked = await teamPuuids(admin, teamId);
+  const side = ourSide(match, linked);
+  const t = (n: string) => data.teams.find((x: any) => x.t.toLowerCase() === n.toLowerCase());
+  const us = side ? t(side.team) : null;
+  const score = us ? `${us.w}-${us.l}` : data.teams.map((x: any) => x.w).join("-");
+  const row = { team_id: teamId, match_id: matchId, uploaded_by: uid, map: data.map, queue: data.queue, started_at: data.started_at, score, our_team: side?.team || null, data };
+  const { data: saved, error } = await admin.from("replays").upsert(row, { onConflict: "team_id,match_id" }).select("id").single();
+  if (error) throw new Error(error.message);
+  return { id: saved.id, map: data.map, score, our_team: side?.team || null };
+}
+
 async function teamPuuids(admin: SupabaseClient, teamId: number) {
   const { data: members } = await admin.from("profiles").select("id, ign").eq("team_id", teamId);
   const ids = (members || []).map((m: any) => m.id);
@@ -791,6 +862,14 @@ Deno.serve(async (req: Request) => {
       if (r.notFound || !r.body?.data) return json({ error: "Riot couldn't find that game any more." }, 404);
       const res = await importScrim(admin, team, r.body.data, { opponent: String(body.opponent || "").trim().slice(0, 80) || undefined, minLinked: 1 });
       return json({ ok: true, ...res });
+    }
+    if (action === "replay") {
+      const { data: team } = await userClient.rpc("my_team");
+      const { data: member } = await userClient.rpc("is_member");
+      if (!team || member !== true) return json({ error: "Join a team first." }, 403);
+      const matchId = String(body.match_id || "").trim().toLowerCase();
+      if (!MATCH_UUID.test(matchId)) return json({ error: "That file has no match ID in it. Use a replay file from VALORANT's Demos folder." }, 400);
+      return json({ ok: true, ...(await importReplay(admin, team, uid, matchId)) });
     }
     if (action === "scout") {
       const { data: staff } = await userClient.rpc("is_staff");
