@@ -1488,7 +1488,7 @@ function playerVodModal() {
 }
 
 // Timestamped notes on a VOD: private to the writer and team staff.
-const VNOTE_KINDS = { good: ['✅', 'Keep doing'], bad: ['❌', 'Don\'t do this'], note: ['📝', 'Note'] };
+const VNOTE_KINDS = { good: ['<i class="vk good"></i>', 'Keep doing'], bad: ['<i class="vk bad"></i>', 'Don\'t do this'], note: ['<i class="vk note"></i>', 'Note'] };
 async function vodNotesPanel(el, r, seek) {
   const host = $('.ncol', el); if (!host) return;
   const box = document.createElement('div'); host.prepend(box);
@@ -4916,7 +4916,7 @@ discordPanel = async function (box, after) {
 // =============================================================== SCRIM RSVP + POST-SCRIM CHECK
 // Players tap Playing / Maybe / Can't on upcoming scrims; Discord reminders list who hasn't answered.
 // After a scrim, each player gives a 1–5 rating, one thing that went well and one to fix (about a minute).
-const RSVP = { in: ['✅', 'Playing'], maybe: ['❔', 'Maybe'], out: ['❌', 'Can\'t'] };
+const RSVP = { in: ['', 'Playing'], maybe: ['', 'Maybe'], out: ['', 'Can\'t'] };
 async function scrimLoopPanel(host, opts) {
   opts = opts || {};
   if (!host || !S.me || !S.me.team_id) return;
@@ -4942,7 +4942,7 @@ async function scrimLoopPanel(host, opts) {
       const of = st => rs.filter(r => r.scrim_id === s.id && r.status === st);
       const waiting = players.filter(p => !rs.some(r => r.scrim_id === s.id && r.user_id === p.user_id));
       return '<div class="item"><div class="row spread" style="flex-wrap:wrap;gap:8px"><div><div class="t">vs ' + esc(s.opponent || 'TBD') + '</div><div class="small muted">' + esc(fmtWhen(s.starts_at)) + ' · ' + relDays(s.starts_at) + (s.maps ? ' · ' + esc(mapList(s.maps).join(', ')) : '') + '</div></div>' +
-        (!staff || S.me.ign ? '<div class="row" style="gap:4px">' + Object.keys(RSVP).map(k => '<button type="button" class="tagchip' + (mine && mine.status === k ? ' on' : '') + '" data-rsvp="' + s.id + ':' + k + '">' + RSVP[k][0] + ' ' + esc(RSVP[k][1]) + '</button>').join('') + '</div>' : '') + '</div>' +
+        (!staff || S.me.ign ? '<div class="row" style="gap:4px">' + Object.keys(RSVP).map(k => '<button type="button" class="tagchip rsvp-' + k + (mine && mine.status === k ? ' on' : '') + '" data-rsvp="' + s.id + ':' + k + '">' + esc(RSVP[k][1]) + '</button>').join('') + '</div>' : '') + '</div>' +
         '<div class="small" style="margin-top:6px">' + '<b>' + of('in').length + '</b> playing' + (of('maybe').length ? ' · ' + of('maybe').length + ' maybe' : '') +
           (of('out').length ? ' · <span class="danger-t">out: ' + of('out').map(r => esc(nameOfUser(r.user_id)) + (r.note ? ' (' + esc(r.note) + ')' : '')).join(', ') + '</span>' : '') +
           (staff && waiting.length ? '<div class="muted">Waiting on: ' + waiting.map(p => esc(p.name)).join(', ') + '</div>' : '') + '</div></div>';
@@ -4953,9 +4953,9 @@ async function scrimLoopPanel(host, opts) {
         if (!list.length) return '<div class="item small"><b>vs ' + esc(s.opponent || 'TBD') + '</b> <span class="muted">· ' + esc(fmtWhen(s.starts_at)) + ' · no post-scrim checks yet</span></div>';
         const avg = list.reduce((a, f) => a + (f.rating || 0), 0) / list.length;
         return '<details class="item"><summary><b>vs ' + esc(s.opponent || 'TBD') + '</b> <span class="small muted">· ' + esc(fmtWhen(s.starts_at)) + ' · ' + list.length + ' check' + (list.length === 1 ? '' : 's') + ' · avg ' + avg.toFixed(1) + '/5</span></summary>' +
-          list.map(f => '<div class="small" style="padding:6px 0;border-top:1px solid var(--line)"><b>' + esc(nameOfUser(f.user_id)) + '</b> ' + '★'.repeat(f.rating || 0) + (f.good ? '<div>👍 ' + esc(f.good) + '</div>' : '') + (f.fix ? '<div>🔧 ' + esc(f.fix) + '</div>' : '') + '</div>').join('') + '</details>';
+          list.map(f => '<div class="small" style="padding:6px 0;border-top:1px solid var(--line)"><b>' + esc(nameOfUser(f.user_id)) + '</b> ' + '★'.repeat(f.rating || 0) + (f.good ? '<div><span class="muted">Went well:</span> ' + esc(f.good) + '</div>' : '') + (f.fix ? '<div><span class="muted">To fix:</span> ' + esc(f.fix) + '</div>' : '') + '</div>').join('') + '</details>';
       }
-      if (mine) return '<div class="item small">✅ Post-scrim check done for <b>vs ' + esc(s.opponent || 'TBD') + '</b> (' + '★'.repeat(mine.rating || 0) + ')</div>';
+      if (mine) return '<div class="item small">Post-scrim check done for <b>vs ' + esc(s.opponent || 'TBD') + '</b> (' + '★'.repeat(mine.rating || 0) + ')</div>';
       return '<form class="item stack" data-fb="' + s.id + '"><div class="t">How did the scrim vs ' + esc(s.opponent || 'TBD') + ' go?</div>' +
         '<div class="row" style="gap:4px">' + [1, 2, 3, 4, 5].map(n => '<label class="tagchip" style="cursor:pointer"><input type="radio" name="rating" value="' + n + '" required style="display:none">' + n + '★</label>').join('') + '</div>' +
         '<input name="good" maxlength="300" placeholder="One thing that went well">' +
