@@ -1,0 +1,118 @@
+[
+ {
+  "go": "file:///home/claude/teamapp-test/index.html?as=u-fear#/replays",
+  "wait": 4500
+ },
+ {
+  "js": "[document.querySelector('.hubtabs')&&document.querySelector('.hubtabs').innerText, document.querySelectorAll('[data-rp]').length, !!document.querySelector('#rpdrop')].join(' | ')",
+  "print": true
+ },
+ {
+  "shot": "rp-list.png",
+  "full": true
+ },
+ {
+  "js": "(async()=>{const blob=new Blob([new Uint8Array([1,2,3])]); const f=new File([blob],'0fb192ab-93cd-4f19-a61a-38ca487545d8.vrf'); return await window.__TEAMHUB__.vrfMatchId(f)})()",
+  "print": true
+ },
+ {
+  "js": "(async()=>{const s='++Ares 0fb192ab-93cd-4f19-a61a-38ca487545d8'; const u=new Uint8Array(s.length*2); for(let i=0;i<s.length;i++)u[i*2]=s.charCodeAt(i); return await window.__TEAMHUB__.vrfMatchId(new File([u],'renamed.vrf'))})()",
+  "print": true
+ },
+ {
+  "js": "location.hash='#/replays/1'",
+  "wait": 3500
+ },
+ {
+  "js": "[document.querySelector('h1').innerText, document.querySelectorAll('.rp-rd').length, document.querySelectorAll('.rp-pl').length, document.querySelectorAll('.rp-kill').length, document.querySelector('#rphud').innerText].join(' | ')",
+  "print": true
+ },
+ {
+  "js": "document.querySelector('#rpscrub').value=600; document.querySelector('#rpscrub').dispatchEvent(new Event('input')); document.querySelector('#rphud').innerText",
+  "print": true
+ },
+ {
+  "shot": "rp-viewer.png",
+  "full": true
+ },
+ {
+  "js": "document.querySelector('#rpplay').click()",
+  "wait": 1500
+ },
+ {
+  "js": "document.querySelector('#rpplay').click(); document.querySelector('[data-rd=\"5\"]').click(); document.querySelector('#rptitle').innerText",
+  "print": true
+ },
+ {
+  "js": "const f=document.querySelector('#rpnf'); f.body.value='Good trade setup'; f.requestSubmit()",
+  "wait": 800
+ },
+ {
+  "js": "[document.querySelectorAll('.rp-note').length, (window.__MOCKDB__.replay_notes||[]).length].join(' | ')",
+  "print": true
+ },
+ {
+  "js": "document.querySelector('[data-rvt=\"players\"]').click()",
+  "wait": 800
+ },
+ {
+  "js": "[document.querySelectorAll('.rp-stats tbody tr').length, document.querySelectorAll('.rp-ins li').length, document.querySelector('.rp-ins').innerText.slice(0,300)].join(' | ')",
+  "print": true
+ },
+ {
+  "shot": "rp-players.png",
+  "full": true
+ },
+ {
+  "js": "document.querySelector('[data-rvt=\"duels\"]').click()",
+  "wait": 800
+ },
+ {
+  "js": "document.querySelector('#rdp').value='p0'; document.querySelector('#rdp').dispatchEvent(new Event('change'));",
+  "wait": 500
+ },
+ {
+  "js": "document.querySelector('#rvbody').innerText.slice(0,400)",
+  "print": true
+ },
+ {
+  "shot": "rp-duels.png",
+  "full": true
+ },
+ {
+  "js": "document.querySelector('[data-rvt=\"rounds\"]').click()",
+  "wait": 800
+ },
+ {
+  "js": "document.querySelectorAll('.rp-rounds tbody tr').length",
+  "print": true
+ },
+ {
+  "shot": "rp-rounds.png",
+  "full": true
+ },
+ {
+  "js": "document.querySelector('[data-rvopen=\"3\"]').click()",
+  "wait": 600
+ },
+ {
+  "js": "document.querySelector('#rptitle').innerText",
+  "print": true
+ },
+ {
+  "js": "document.querySelector('#rpside').value='Red'; document.querySelector('#rpside').dispatchEvent(new Event('change'))",
+  "wait": 800
+ },
+ {
+  "js": "document.querySelector('h1').innerText",
+  "print": true
+ },
+ {
+  "go": "file:///home/claude/teamapp-test/index.html?as=u-coach#/replays/1",
+  "wait": 2500
+ },
+ {
+  "js": "document.querySelectorAll('.rp-pl').length",
+  "print": true
+ }
+]
