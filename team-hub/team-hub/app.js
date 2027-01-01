@@ -4298,6 +4298,11 @@ function killMapHtml(cal, pts, opts) {
   const ok = p => p.x != null && p.y != null;
   let svg = cal && opts.labels !== false ? calloutLabelsSvg(cal, tr) : '';
   if (opts.heat) pts.filter(ok).forEach(p => { const [a, b] = tr(p.x, p.y); svg += '<circle cx="' + a.toFixed(0) + '" cy="' + b.toFixed(0) + '" r="34" fill="' + (p.k ? '#3ba55d' : '#ff4655') + '" opacity=".13"/>'; });
+  // facing: a short cone from each fight showing which way that player was looking (fa = angle on the map, game units)
+  if (opts.facing) pts.filter(p => ok(p) && p.fa != null).forEach(p => {
+    const [a, b] = tr(p.x, p.y), [c, d] = tr(p.x + Math.cos(p.fa) * 100, p.y + Math.sin(p.fa) * 100); const deg = Math.atan2(d - b, c - a) * 180 / Math.PI;
+    svg += '<path d="M0 0 L66 -24 A70 70 0 0 1 66 24 Z" transform="translate(' + a.toFixed(0) + ' ' + b.toFixed(0) + ') rotate(' + deg.toFixed(1) + ')" fill="' + (p.k ? '#3ba55d' : '#ff4655') + '" opacity=".32"/>';
+  });
   if (opts.lines) pts.filter(p => ok(p) && p.ox != null && p.oy != null).forEach(p => { const [a, b] = tr(p.x, p.y), [c, d] = tr(p.ox, p.oy); svg += '<line x1="' + a.toFixed(0) + '" y1="' + b.toFixed(0) + '" x2="' + c.toFixed(0) + '" y2="' + d.toFixed(0) + '" stroke="' + (p.k ? '#3ba55d' : '#ff4655') + '" stroke-width="2" opacity=".45"/>'; });
   pts.filter(ok).forEach(p => { const [a, b] = tr(p.x, p.y); svg += '<circle cx="' + a.toFixed(0) + '" cy="' + b.toFixed(0) + '" r="' + (p.fb ? 11 : 8) + '" fill="' + (p.k ? '#3ba55d' : '#ff4655') + '" stroke="' + (p.fb ? '#fff' : '#0b0f14') + '" stroke-width="' + (p.fb ? 3 : 2) + '"><title>' + esc(p.t || '') + '</title></circle>'; });
   return '<div class="kmap">' + (cal ? '<img src="' + esc(cal.displayIcon) + '" alt="">' : '<div class="kmap-blank"></div>') + '<svg viewBox="0 0 1000 1000" preserveAspectRatio="none">' + svg + '</svg></div>' +
@@ -5306,7 +5311,8 @@ function rpAnalyze(D, ourIn, cal) {
       if (vAway != null && !teamKill) { S(k.v).faced++; if (vAway) { S(k.v).away++; S(k.k).awayK++; } }
       if (!teamKill) duels.push({ r: i, t: k.t, k: k.k, v: k.v, kt, vt, katk: kt === atk, fb: j === 0, trade: k._trade, w: k.w,
         kp: kp ? [kp[1], kp[2]] : null, vp: vp ? [vp[1], vp[2]] : null, dist: kp && vp ? Math.hypot(kp[1] - vp[1], kp[2] - vp[2]) : null,
-        kreg: kp ? region(kp[1], kp[2]) : null, vreg: vp ? region(vp[1], vp[2]) : null, vAway });
+        kreg: kp ? region(kp[1], kp[2]) : null, vreg: vp ? region(vp[1], vp[2]) : null, vAway,
+        kf: face && kp && kp[3] != null ? face(kp[3]) : null, vf: face && vp && vp[3] != null ? face(vp[3]) : null });
     });
     Object.keys(traded).forEach(id => S(id).trd++);
     Object.entries(kills).forEach(([id, n]) => { S(id).mk[Math.min(5, n)]++; });
@@ -5374,7 +5380,7 @@ function rpInsights(A) {
   return out.sort((a, b) => order[a[0]] - order[b[0]]);
 }
 // ---- the page
-const RV = { tab: 'replay', round: 0, t: 0, playing: false, speed: 2, names: true, cones: true, calls: true, focus: '', dPlayer: '', dSide: '', dFb: false, dLines: true };
+const RV = { tab: 'replay', round: 0, t: 0, playing: false, speed: 2, names: true, vis: 'cone', calls: true, focus: '', dPlayer: '', dSide: '', dFb: false, dLines: true, dFace: true };
 PAGES.replays = async function (el) {
   const id = Number((location.hash.split('/')[2] || '').replace(/\D/g, ''));
   if (id) return replayView(el, id);
@@ -5487,7 +5493,7 @@ function rpDuelsTab(box, A, ctx) {
   const s = rpDuelStats(A, list, meId);
   const won = list.filter(d => meId(d.k)).length, lost = list.length - won;
   const pts = list.map(d => { const w = meId(d.k), me = w ? d.kp : d.vp, en = w ? d.vp : d.kp;
-    return me ? { x: me[0], y: me[1], ox: en && en[0], oy: en && en[1], k: w, fb: d.fb, t: (w ? rpName(A, d.k) + ' killed ' + rpName(A, d.v) : rpName(A, d.v) + ' died to ' + rpName(A, d.k)) + ' · R' + (d.r + 1) + ' ' + fmtMs(d.t) + (d.w ? ' · ' + d.w : '') + (d.vAway && !w ? ' · looking away' : '') } : null; }).filter(Boolean);
+    return me ? { x: me[0], y: me[1], ox: en && en[0], oy: en && en[1], k: w, fb: d.fb, fa: w ? d.kf : d.vf, t: (w ? rpName(A, d.k) + ' killed ' + rpName(A, d.v) : rpName(A, d.v) + ' died to ' + rpName(A, d.k)) + ' · R' + (d.r + 1) + ' ' + fmtMs(d.t) + (d.w ? ' · ' + d.w : '') + (d.vAway && !w ? ' · looking away' : '') } : null; }).filter(Boolean);
   const regRows = Object.entries(s.reg).sort((a, b) => (b[1].w + b[1].l) - (a[1].w + a[1].l));
   const pairRows = Object.entries(s.pair).filter(([, o]) => o.w + o.l >= 2).sort((a, b) => (b[1].w + b[1].l) - (a[1].w + a[1].l)).slice(0, 10);
   const opt = (v, l) => '<option value="' + esc(v) + '"' + (RV.dPlayer === v ? ' selected' : '') + '>' + esc(l) + '</option>';
@@ -5495,8 +5501,9 @@ function rpDuelsTab(box, A, ctx) {
       players.map(x => opt(x.p.id, x.p.n + ' (' + x.p.a + (T ? (x.p.t === T ? '' : ', enemy') : ', ' + x.p.t) + ')')).join('') + '</select>' +
       '<select id="rds"><option value=""' + (!RV.dSide ? ' selected' : '') + '>Both sides</option><option value="A"' + (RV.dSide === 'A' ? ' selected' : '') + '>Attack</option><option value="D"' + (RV.dSide === 'D' ? ' selected' : '') + '>Defense</option></select>' +
       '<label class="small row" style="gap:4px"><input type="checkbox" id="rdf"' + (RV.dFb ? ' checked' : '') + '> First duels only</label>' +
-      '<label class="small row" style="gap:4px"><input type="checkbox" id="rdl"' + (RV.dLines ? ' checked' : '') + '> Lines to the enemy</label></div>' +
-    '<div class="kgrid"><div>' + killMapHtml(ctx.cal, pts, { lines: RV.dLines, heat: true }) + killLegend() + '</div><div>' +
+      '<label class="small row" style="gap:4px"><input type="checkbox" id="rdl"' + (RV.dLines ? ' checked' : '') + '> Lines to the enemy</label>' +
+      '<label class="small row" style="gap:4px"><input type="checkbox" id="rdv"' + (RV.dFace ? ' checked' : '') + '> Where they were looking</label></div>' +
+    '<div class="kgrid"><div>' + killMapHtml(ctx.cal, pts, { lines: RV.dLines, heat: true, facing: RV.dFace }) + killLegend() + (RV.dFace && A.face ? '<p class="small muted" style="margin:6px 0 0">The wedge on each dot points where that player was looking when the fight happened. For deaths it\'s their last known view, up to 2.5 s before dying.</p>' : '') + '</div><div>' +
       '<div class="mini-kpis" style="grid-template-columns:repeat(2,1fr)">' + kpi(won + '–' + lost, 'Duels won–lost') + kpi(rpWinPill(won, lost), 'Duel win %') +
         kpi(list.filter(d => d.fb && meId(d.k)).length + '–' + list.filter(d => d.fb && !meId(d.k)).length, 'First duels') + kpi(list.filter(d => !meId(d.k) && d.vAway).length, 'Deaths looking away') + '</div>' +
       '<h3 style="margin:14px 0 6px">By range</h3><div class="tablewrap"><table><thead><tr><th>Range</th><th class="num">W–L</th><th class="num">Win %</th></tr></thead><tbody>' +
@@ -5513,6 +5520,7 @@ function rpDuelsTab(box, A, ctx) {
   $('#rds', box).onchange = e => { RV.dSide = e.target.value; rpDuelsTab(box, A, ctx); };
   $('#rdf', box).onchange = e => { RV.dFb = e.target.checked; rpDuelsTab(box, A, ctx); };
   $('#rdl', box).onchange = e => { RV.dLines = e.target.checked; rpDuelsTab(box, A, ctx); };
+  $('#rdv', box).onchange = e => { RV.dFace = e.target.checked; rpDuelsTab(box, A, ctx); };
 }
 function rpRoundsTab(box, A, open) {
   const T = A.our || A.teams[0], O = A.other(T);
@@ -5580,10 +5588,10 @@ function rpViewerTab(box, A, ctx) {
       '<div class="row rp-opts"><select id="rpspd">' + [1, 2, 4, 8].map(s => '<option value="' + s + '"' + (RV.speed === s ? ' selected' : '') + '>' + s + '× speed</option>').join('') + '</select>' +
         '<select id="rpfocus"><option value="">Everyone</option>' + (A.D.players || []).map(p => '<option value="' + esc(p.id) + '"' + (RV.focus === p.id ? ' selected' : '') + '>' + esc(p.n) + ' (' + esc(p.a) + ')</option>').join('') + '</select>' +
         '<label class="small row" style="gap:4px"><input type="checkbox" id="rpnames"' + (RV.names ? ' checked' : '') + '> Names</label>' +
-        '<label class="small row" style="gap:4px"><input type="checkbox" id="rpcones"' + (RV.cones ? ' checked' : '') + '> Where they\'re looking</label>' +
+        '<select id="rpvis" title="Vision cones: where each player is looking">' + [['cone', 'Vision cones'], ['fov', 'Full field of view'], ['off', 'No vision cones']].map(([v, l]) => '<option value="' + v + '"' + (RV.vis === v ? ' selected' : '') + '>' + l + '</option>').join('') + '</select>' +
         (ctx.cal && ctx.cal.callouts ? '<label class="small row" style="gap:4px"><input type="checkbox" id="rpcalls"' + (RV.calls ? ' checked' : '') + '> Callouts</label>' : '') + '</div>' +
       '<p class="small error" id="rpnomap" style="margin:8px 0 0"' + (ctx.cal ? ' hidden' : '') + '>The map picture couldn\'t load (valorant-api.com didn\'t answer), so players are drawn on a blank square. Reload to try again.</p>' +
-      '<p class="small muted" style="margin:8px 0 0">Positions are exact at every kill, plant and defuse; in between they\'re drawn in a straight line, so treat paths as a guide.' + (A.face ? '' : ' View directions aren\'t available for this match.') + '</p></div>' +
+      '<p class="small muted" style="margin:8px 0 0">Positions and view directions are exact at every kill, plant and defuse; in between they\'re drawn in a straight line, so treat paths as a guide.' + (A.face ? ' The cone shows where each player is looking. A dashed cone stays where someone died, pointing the way they were last looking: the angle they were holding.' : ' View directions aren\'t available for this match.') + '</p></div>' +
     '<div class="rp-side"><div class="card"><h3 style="margin:0 0 6px" id="rptitle"></h3><div id="rpfeed" class="rp-feed"></div></div><div class="card" id="rploads"></div><div class="card" id="rpnotes"></div></div></div>';
   const svg = $('#rpsvg', box);
   let tk = rpTracks(A, RV.round);
@@ -5592,19 +5600,30 @@ function rpViewerTab(box, A, ctx) {
   // static layers
   const ns = 'http://www.w3.org/2000/svg';
   const mk = (tag, attrs, parent) => { const n = document.createElementNS(ns, tag); Object.entries(attrs || {}).forEach(([k, v]) => n.setAttribute(k, v)); (parent || svg).appendChild(n); return n; };
-  svg.innerHTML = '<defs><clipPath id="rpclip"><circle r="15" cx="0" cy="0"/></clipPath></defs>';
+  const VC = { us: '#36c98f', them: '#ff4655', blue: '#5aa9ff' };
+  svg.innerHTML = '<defs><clipPath id="rpclip"><circle r="15" cx="0" cy="0"/></clipPath>' + Object.entries(VC).map(([k, c]) =>
+    '<radialGradient id="rpvc-' + k + '" class="rpvcg" cx="0" cy="0" r="' + (RV.vis === 'fov' ? 150 : 210) + '" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="' + c + '" stop-opacity=".55"/><stop offset=".7" stop-color="' + c + '" stop-opacity=".18"/><stop offset="1" stop-color="' + c + '" stop-opacity="0"/></radialGradient>').join('') + '</defs>';
+  // a cone pointing right; rotated to where the player looks. "cone" is a focused 44° beam, "fov" is VALORANT's full 103° view
+  const coneD = (f) => { const R = (RV.vis === 'fov' ? 150 : 210) * (f || 1), h = (RV.vis === 'fov' ? 51.5 : 22) * Math.PI / 180;
+    return 'M0 0 L' + (R * Math.cos(h)).toFixed(1) + ' ' + (-R * Math.sin(h)).toFixed(1) + ' A' + R + ' ' + R + ' 0 0 1 ' + (R * Math.cos(h)).toFixed(1) + ' ' + (R * Math.sin(h)).toFixed(1) + ' Z'; };
+  const coneR = () => RV.vis === 'fov' ? 150 : 210;
   const gCalls = mk('g', { class: 'rp-calls' }); gCalls.innerHTML = ctx.cal ? calloutLabelsSvg(ctx.cal, tf) : ''; gCalls.setAttribute('display', RV.calls ? '' : 'none');
-  const gSpike = mk('g', {}), gLines = mk('g', {}), gDead = mk('g', {}), gLive = mk('g', {});
+  const gCones = mk('g', { class: 'rp-cones' }), gSpike = mk('g', {}), gLines = mk('g', {}), gDead = mk('g', {}), gLive = mk('g', {});
   const nodes = new Map();
   (A.D.players || []).forEach(p => {
     const g = mk('g', { class: 'rp-pl ' + col(p.t) }, gLive);
-    const cone = mk('path', { class: 'rp-cone', d: 'M0 0 L70 -26 A75 75 0 0 1 70 26 Z' }, g);
     mk('circle', { r: 17, class: 'rp-dot' }, g);
     if (p.ai) { const im = mk('image', { href: 'https://media.valorant-api.com/agents/' + p.ai + '/displayicon.png', x: -15, y: -15, width: 30, height: 30, 'clip-path': 'url(#rpclip)' }, g); im.addEventListener('error', () => im.remove()); }
     const lab = mk('text', { y: 34, class: 'rp-lab', 'text-anchor': 'middle' }, g); lab.textContent = p.n;
     const dead = mk('g', { class: 'rp-dead ' + col(p.t) }, gDead);
     mk('path', { d: 'M-9 -9 L9 9 M9 -9 L-9 9' }, dead);
-    nodes.set(p.id, { g, cone, lab, dead, p });
+    // live vision cone, plus a frozen dashed one where they died: the angle they were holding
+    const cone = mk('g', { class: 'rp-vc ' + col(p.t) }, gCones);
+    const coneFill = mk('path', { d: coneD(), fill: 'url(#rpvc-' + col(p.t) + ')' }, cone);
+    const coneAim = mk('line', { x1: 0, y1: 0, x2: coneR(), y2: 0, class: 'rp-aim' }, cone);
+    const dcone = mk('g', { class: 'rp-vcd ' + col(p.t) }, gCones);
+    const dconeP = mk('path', { d: coneD(0.55) }, dcone);
+    nodes.set(p.id, { g, cone, coneFill, coneAim, dcone, dconeP, lab, dead, p });
   });
   const spike = mk('g', { class: 'rp-spike' }, gSpike); mk('rect', { x: -11, y: -11, width: 22, height: 22, transform: 'rotate(45)' }, spike); const spikeTxt = mk('text', { y: 4, 'text-anchor': 'middle' }, spike); spikeTxt.textContent = '';
   // ticks, feed, loadouts, notes
@@ -5635,9 +5654,13 @@ function rpViewerTab(box, A, ctx) {
       const isDead = dth && t >= dth.t;
       const pos = rpPosAt(tk.tr.get(id), Math.min(t, dth ? dth.t : t));
       const dim = RV.focus && RV.focus !== id ? ' dim' : '';
+      const showVis = RV.vis !== 'off' && A.face && pos && pos[3] != null;
+      if (showVis && !isDead) { const [u, v] = tf(pos[1], pos[2]); n.cone.setAttribute('display', ''); n.cone.setAttribute('transform', 'translate(' + u.toFixed(1) + ' ' + v.toFixed(1) + ') rotate(' + dirOf(pos[1], pos[2], pos[3]).toFixed(1) + ')'); n.cone.setAttribute('class', 'rp-vc ' + col(n.p.t) + dim + (RV.focus === id ? ' focus' : '')); }
+      else n.cone.setAttribute('display', 'none');
+      if (showVis && isDead && dth.x != null) { const [u, v] = tf(dth.x, dth.y); n.dcone.setAttribute('display', ''); n.dcone.setAttribute('transform', 'translate(' + u.toFixed(1) + ' ' + v.toFixed(1) + ') rotate(' + dirOf(pos[1], pos[2], pos[3]).toFixed(1) + ')'); n.dcone.setAttribute('class', 'rp-vcd ' + col(n.p.t) + dim + (t - dth.t < 2500 ? ' fresh' : '')); }
+      else n.dcone.setAttribute('display', 'none');
       if (!pos || isDead) { n.g.setAttribute('display', 'none'); }
       else { const [u, v] = tf(pos[1], pos[2]); n.g.setAttribute('display', ''); n.g.setAttribute('transform', 'translate(' + u.toFixed(1) + ' ' + v.toFixed(1) + ')'); n.g.setAttribute('class', 'rp-pl ' + col(n.p.t) + dim);
-        if (RV.cones && pos[3] != null && A.face) { n.cone.setAttribute('display', ''); n.cone.setAttribute('transform', 'rotate(' + dirOf(pos[1], pos[2], pos[3]).toFixed(1) + ')'); } else n.cone.setAttribute('display', 'none');
         n.lab.setAttribute('display', RV.names ? '' : 'none'); aliveC[n.p.t]++; }
       if (isDead && dth.x != null) { const [u, v] = tf(dth.x, dth.y); n.dead.setAttribute('display', ''); n.dead.setAttribute('transform', 'translate(' + u.toFixed(1) + ' ' + v.toFixed(1) + ')'); n.dead.setAttribute('class', 'rp-dead ' + col(n.p.t) + dim); }
       else n.dead.setAttribute('display', 'none');
@@ -5670,7 +5693,7 @@ function rpViewerTab(box, A, ctx) {
   $('#rpspd', box).onchange = e => { RV.speed = Number(e.target.value); };
   $('#rpfocus', box).onchange = e => { RV.focus = e.target.value; frame(true); };
   $('#rpnames', box).onchange = e => { RV.names = e.target.checked; frame(true); };
-  $('#rpcones', box).onchange = e => { RV.cones = e.target.checked; frame(true); };
+  $('#rpvis', box).onchange = e => { RV.vis = e.target.value; nodes.forEach(n => { n.coneFill.setAttribute('d', coneD()); n.dconeP.setAttribute('d', coneD(0.55)); n.coneAim.setAttribute('x2', coneR()); }); $$('.rpvcg', svg).forEach(g => g.setAttribute('r', coneR())); frame(true); };
   if ($('#rpcalls', box)) $('#rpcalls', box).onchange = e => { RV.calls = e.target.checked; gCalls.setAttribute('display', RV.calls ? '' : 'none'); };
   $$('[data-rd]', box).forEach(b => b.onclick = () => { RV.round = Number(b.dataset.rd); RV.t = 0; RV.playing = false; rpViewerTab(box, A, ctx); });
   $$('[data-kt]', box).forEach(b => b.onclick = () => { RV.t = Math.max(tk.start, Number(b.dataset.kt) - 2500); setPlay(false); frame(true); });

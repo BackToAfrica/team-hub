@@ -36,6 +36,10 @@
   "full": true
  },
  {
+  "js": "const v=document.querySelector('#rpvis'); v.value='fov'; v.dispatchEvent(new Event('change')); [document.querySelectorAll('.rp-vc').length, document.querySelectorAll('.rp-vcd').length, v.value].join(' | ')",
+  "print": true
+ },
+ {
   "js": "document.querySelector('#rpplay').click()",
   "wait": 1500
  },
