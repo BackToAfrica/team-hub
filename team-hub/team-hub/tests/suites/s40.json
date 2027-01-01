@@ -1,0 +1,62 @@
+[
+ {
+  "go": "file:///home/claude/teamapp-test/index.html?as=u-coach#/replays/issues",
+  "wait": 4500
+ },
+ {
+  "js": "[document.querySelectorAll('.rp-tabs a').length, document.querySelectorAll('.rp-matrix tbody tr').length, document.querySelectorAll('td.rp-bad').length, document.querySelector('.rp-matrix').innerText.slice(0,300)].join(' | ')",
+  "print": true
+ },
+ {
+  "shot": "ri-team.png",
+  "full": true
+ },
+ {
+  "js": "document.querySelector('#rip').value='p0'; document.querySelector('#rip').dispatchEvent(new Event('change'))",
+  "wait": 1500
+ },
+ {
+  "js": "[document.querySelectorAll('.rp-find.issue').length, document.querySelectorAll('.rp-find.strength').length, document.querySelectorAll('.rp-evc').length, (document.querySelector('.rp-find.issue')||{innerText:''}).innerText.slice(0,200)].join(' | ')",
+  "print": true
+ },
+ {
+  "shot": "ri-player.png",
+  "full": true
+ },
+ {
+  "js": "const a=document.querySelector('.rp-evc'); a ? a.getAttribute('href') : 'none'",
+  "print": true
+ },
+ {
+  "js": "document.querySelector('.rp-evc').click(); 1",
+  "wait": 3000
+ },
+ {
+  "js": "[location.hash, document.querySelector('#rptitle') && document.querySelector('#rptitle').innerText, document.querySelector('#rpfocus') && document.querySelector('#rpfocus').value, document.querySelector('#rphud') && document.querySelector('#rphud').innerText].join(' | ')",
+  "print": true
+ },
+ {
+  "go": "file:///home/claude/teamapp-test/index.html?as=u-coach#/replays/issues",
+  "wait": 3500
+ },
+ {
+  "js": "document.querySelector('#ril').value='5'; document.querySelector('#ril').dispatchEvent(new Event('change')); 1",
+  "wait": 1500
+ },
+ {
+  "js": "[document.querySelector('#rim').options.length, document.querySelector('#ril').value].join(' | ')",
+  "print": true
+ },
+ {
+  "go": "file:///home/claude/teamapp-test/index.html?as=u-coach#/replays/1",
+  "wait": 3500
+ },
+ {
+  "js": "document.querySelector('[data-rvt=\"players\"]').click()",
+  "wait": 800
+ },
+ {
+  "js": "document.querySelector('.rp-ins').innerText.includes('Keep putting') || document.querySelector('.rp-ins').innerText.includes('Play closer') ? 'ADVICE FOUND' : 'factual'",
+  "print": true
+ }
+]
