@@ -5284,13 +5284,14 @@ function rpAnalyze(D, ourIn, cal) {
     const atk = atkIn(i);
     const alive = {}; teams.forEach(t => alive[t] = new Set((D.players || []).filter(p => p.t === t).map(p => p.id)));
     const kills = {}, assists = {}, traded = {}, survived = new Set((D.players || []).map(p => p.id));
-    let clutch = null;
+    let clutch = null; const teamFirst = {};
     ks.forEach((k, j) => {
       const kt = tOf(k.k), vt = tOf(k.v);
       const teamKill = kt && kt === vt;
       // trades: k.k avenged a teammate that k.v killed in the last 3 s
       k._trade = !teamKill && ks.slice(0, j).some(x => x.k === k.v && tOf(x.v) === kt && k.t - x.t <= RP_TRADE_MS);
-      if (k._trade) ks.slice(0, j).forEach(x => { if (x.k === k.v && tOf(x.v) === kt && k.t - x.t <= RP_TRADE_MS) traded[x.v] = true; });
+      if (k._trade) ks.slice(0, j).forEach(x => { if (x.k === k.v && tOf(x.v) === kt && k.t - x.t <= RP_TRADE_MS) { traded[x.v] = true; if (x._du) x._du.vTraded = true; } });
+      const tfd = vt && !teamFirst[vt]; if (vt && !teamFirst[vt]) teamFirst[vt] = k.v;
       k._fb = j === 0;
       if (!teamKill) { kills[k.k] = (kills[k.k] || 0) + 1; S(k.k).k++; if (k._trade) S(k.k).tr++; }
       S(k.v).d++;
@@ -5309,7 +5310,7 @@ function rpAnalyze(D, ourIn, cal) {
       let vAway = null;
       if (face && kp && vp && vp[3] != null) vAway = angDiff(face(vp[3]), Math.atan2(kp[2] - vp[2], kp[1] - vp[1])) > RP_AWAY;
       if (vAway != null && !teamKill) { S(k.v).faced++; if (vAway) { S(k.v).away++; S(k.k).awayK++; } }
-      if (!teamKill) duels.push({ r: i, t: k.t, k: k.k, v: k.v, kt, vt, katk: kt === atk, fb: j === 0, trade: k._trade, w: k.w,
+      if (!teamKill) duels.push(k._du = { r: i, t: k.t, k: k.k, v: k.v, kt, vt, katk: kt === atk, fb: j === 0, trade: k._trade, w: k.w, tfd, vTraded: false,
         kp: kp ? [kp[1], kp[2]] : null, vp: vp ? [vp[1], vp[2]] : null, dist: kp && vp ? Math.hypot(kp[1] - vp[1], kp[2] - vp[2]) : null,
         kreg: kp ? region(kp[1], kp[2]) : null, vreg: vp ? region(vp[1], vp[2]) : null, vAway,
         kf: face && kp && kp[3] != null ? face(kp[3]) : null, vf: face && vp && vp[3] != null ? face(vp[3]) : null });
@@ -5351,7 +5352,7 @@ function rpInsights(A) {
     if (x.fd >= 3 && x.fd > x.fk) { const w = byReg(x.p.id, false); out.push(['bad', n + ' died first in ' + x.fd + ' rounds and got ' + x.fk + ' first kills.' + (w && w[1] >= 2 ? ' ' + w[1] + ' of those first deaths were at ' + esc(w[0]) + '.' : '')]); }
     else if (x.fk >= 3 && x.fk > x.fd) { const w = byReg(x.p.id, true); out.push(['good', n + ' won the opening duel ' + x.fk + '–' + x.fd + '.' + (w && w[1] >= 2 ? ' Most from ' + esc(w[0]) + ' (' + w[1] + ').' : '')]); }
     const un = x.d - x.trd;
-    if (x.d >= 6 && un / x.d >= 0.75) untr.push([un / x.d, 'bad', n + ': ' + un + ' of ' + x.d + ' deaths weren\'t traded. Fighting too far from the team, or the team isn\'t close enough to swing.']);
+    if (x.d >= 6 && un / x.d >= 0.75) untr.push([un / x.d, 'bad', n + ': ' + un + ' of ' + x.d + ' deaths weren\'t traded.']);
     if (x.away >= 3 && x.faced && x.away / x.faced >= 0.3) away.push([x.away / x.faced, 'bad', n + ' was facing away from their killer in ' + x.away + ' of ' + x.faced + ' deaths: killed from an angle they weren\'t checking.']);
     if (x.cla >= 2 || x.clw >= 1) out.push([x.clw ? 'good' : 'note', n + ' won ' + x.clw + ' of ' + x.cla + ' clutch' + (x.cla === 1 ? '' : 'es') + '.']);
     if (x.mk[4] + x.mk[5] > 0) out.push(['good', n + ' had ' + (x.mk[5] ? x.mk[5] + ' ace' + (x.mk[5] > 1 ? 's' : '') : '') + (x.mk[5] && x.mk[4] ? ' and ' : '') + (x.mk[4] ? x.mk[4] + ' four-kill round' + (x.mk[4] > 1 ? 's' : '') : '') + '.']);
@@ -5364,8 +5365,8 @@ function rpInsights(A) {
     const list = Object.entries(c).filter(([, o]) => o.w + o.l >= 3);
     const worst = list.filter(([, o]) => o.w / (o.w + o.l) <= 0.34).sort((a, b) => b[1].l - a[1].l)[0];
     const best = list.filter(([, o]) => o.w / (o.w + o.l) >= 0.67).sort((a, b) => b[1].w - a[1].w)[0];
-    if (worst) out.push(['bad', esc(x.p.n) + ' is ' + worst[1].w + '–' + worst[1].l + ' in duels at ' + esc(worst[0]) + '. Change how that spot is played (util first, off-angle, or with a teammate).']);
-    if (best) out.push(['good', esc(x.p.n) + ' is ' + best[1].w + '–' + best[1].l + ' in duels at ' + esc(best[0]) + '. Keep putting them there.']);
+    if (worst) out.push(['bad', esc(x.p.n) + ' is ' + worst[1].w + '–' + worst[1].l + ' in duels at ' + esc(worst[0]) + '.']);
+    if (best) out.push(['good', esc(x.p.n) + ' is ' + best[1].w + '–' + best[1].l + ' in duels at ' + esc(best[0]) + '.']);
   });
   const fbW = A.info.filter(r => r.fbTeam === T), fbL = A.info.filter(r => r.fbTeam && r.fbTeam !== T);
   if (fbW.length + fbL.length) out.push([fbW.length >= fbL.length ? 'good' : 'bad', 'Opening duels ' + fbW.length + '–' + fbL.length + '. After our first blood we won ' + fbW.filter(r => r.w === T).length + ' of ' + fbW.length + '; after theirs we won ' + fbL.filter(r => r.w === T).length + ' of ' + fbL.length + '.']);
@@ -5375,19 +5376,21 @@ function rpInsights(A) {
   const lostBuy = A.info.filter(r => r.i !== 0 && r.i !== 12 && r.w && r.w !== T && r.buy[T] - r.buy[A.other(T)] >= 6000);
   if (lostBuy.length) out.push(['bad', 'Lost ' + lostBuy.length + ' round' + (lostBuy.length > 1 ? 's' : '') + ' with the better buy (' + lostBuy.map(r => 'R' + (r.i + 1)).join(', ') + ').']);
   const tradedPct = mine.reduce((s, x) => s + x.trd, 0) / Math.max(1, mine.reduce((s, x) => s + x.d, 0));
-  out.push([tradedPct >= 0.3 ? 'good' : 'bad', Math.round(tradedPct * 100) + '% of ' + (A.our ? 'our' : esc(T) + '\'s') + ' deaths were traded within 3 seconds' + (tradedPct < 0.3 ? '. Play closer together so every death can be swung.' : '.')]);
+  out.push([tradedPct >= 0.3 ? 'good' : 'bad', Math.round(tradedPct * 100) + '% of ' + (A.our ? 'our' : esc(T) + '\'s') + ' deaths were traded within 3 seconds.']);
   const order = { bad: 0, note: 1, good: 2 };
   return out.sort((a, b) => order[a[0]] - order[b[0]]);
 }
 // ---- the page
 const RV = { tab: 'replay', round: 0, t: 0, playing: false, speed: 2, names: true, vis: 'cone', calls: true, focus: '', dPlayer: '', dSide: '', dFb: false, dLines: true, dFace: true };
 PAGES.replays = async function (el) {
-  const id = Number((location.hash.split('/')[2] || '').replace(/\D/g, ''));
+  const seg = location.hash.split('/')[2] || '';
+  if (seg === 'issues') return replayIssues(el);
+  const id = Number(seg.replace(/\D/g, ''));
   if (id) return replayView(el, id);
   const { data: rows, error } = await sb.from('replays').select('id,match_id,map,queue,started_at,score,our_team,uploaded_by,title,created_at').order('started_at', { ascending: false }).limit(60);
   if (error && /replays/.test(error.message || '')) { el.innerHTML = '<div class="page-h"><div><h1>Match replays</h1></div></div>' + empty('Match replays need a database update. Ask your team owner to apply it.'); return; }
   const list = rows || [];
-  el.innerHTML = '<div class="page-h"><div><h1>Match replays</h1><p class="muted">Drop in a VALORANT replay file and get a 2D round-by-round replay with first kills, trades, headshot %, clutches and where each player wins and loses their fights.</p></div></div>' +
+  el.innerHTML = '<div class="page-h"><div><h1>Match replays</h1><p class="muted">Drop in a VALORANT replay file and get a 2D round-by-round replay with first kills, trades, headshot %, clutches and where each player wins and loses their fights.</p></div></div>' + rpNav('list') +
     '<label class="card rp-drop" id="rpdrop"><input type="file" id="rpfile" accept=".vrf" multiple hidden>' +
       '<b>Drop .vrf replay files here, or click to choose</b>' +
       '<span class="small muted">In VALORANT, open Career, pick the match and download its replay. The file is saved in <code>%localappdata%\\VALORANT\\Saved\\Demos</code> <button type="button" class="btn small ghost" id="rpcopy">Copy folder path</button></span>' +
@@ -5429,6 +5432,8 @@ async function replayView(el, id) {
   const { data: notes } = await sb.from('replay_notes').select('*').eq('replay_id', id).order('round').order('ms');
   const ctx = { el, row, cal, D, notes: notes || [] };
   if (RV.id !== id) Object.assign(RV, { id, round: 0, t: 0, playing: false, focus: '', dPlayer: '' });
+  { const hp = location.hash.split('/'); const rm = /^r(\d+)$/.exec(hp[3] || ''), tm = /^t(\d+)$/.exec(hp[4] || ''), fm = /^p([\w-]+)$/.exec(hp[5] || '');
+    if (rm) { Object.assign(RV, { tab: 'replay', round: Number(rm[1]), t: tm ? Number(tm[1]) : 0, playing: false, focus: fm ? fm[1] : RV.focus }); history.replaceState(null, '', '#/replays/' + id); } }
   const draw = () => {
     A = rpAnalyze(D, row.our_team, cal); ctx.A = A;
     const T = A.our;
@@ -5719,6 +5724,157 @@ function rpNotesBox(box, A, ctx, now, jump) {
   $$('[data-nt]', box).forEach(b => b.onclick = () => jump(Number(b.dataset.nt)));
   $$('[data-nr]', box).forEach(b => b.onclick = () => { RV.round = Number(b.dataset.nr); RV.t = 0; const host = box.closest('#rvbody'); if (host) rpViewerTab(host, A, ctx); });
   $$('[data-ndel]', box).forEach(b => b.onclick = async () => { const nid = Number(b.dataset.ndel); const { error } = await sb.from('replay_notes').delete().eq('id', nid); if (error) { toast(error.message); return; } ctx.notes = ctx.notes.filter(n => n.id !== nid); rpNotesBox(box, A, ctx, now, jump); });
+}
+
+// ---- Player issues: every replay added up per player, compared with everyone else in those matches
+const rpNav = cur => '<nav class="tabs rp-tabs">' + [['list', 'Replays', '#/replays'], ['issues', 'Player issues', '#/replays/issues']].map(([k, l, h]) => '<a href="' + h + '"' + (cur === k ? ' class="active"' : '') + '>' + l + '</a>').join('') + '</nav>';
+const RI = { player: '', map: '', last: 0 };
+const rpBlankAgg = () => ({ matches: 0, rounds: 0, k: 0, d: 0, a: 0, s: 0, fk: 0, fd: 0, tfd: 0, trd: 0, early: 0, dmg: 0, hs: 0, bs: 0, ls: 0, kast: 0, cla: 0, clw: 0, away: 0, faced: 0, util: 0, dw: 0, dl: 0,
+  reg: {}, rng: { Close: { w: 0, l: 0 }, Mid: { w: 0, l: 0 }, Long: { w: 0, l: 0 } }, side: { A: { w: 0, l: 0 }, D: { w: 0, l: 0 } }, agents: {}, ev: { fd: [], tfd: [], untraded: [], away: [], early: [], lost: [] }, games: [] });
+const rpRange = d => d == null ? null : d < 1000 ? 'Close' : d < 2500 ? 'Mid' : 'Long';
+function rpAggregate(games) {
+  const players = new Map(), lobby = rpBlankAgg();
+  games.forEach(({ r, A }) => {
+    const label = (r.map || 'Match') + ' ' + (r.started_at ? fmtDate(r.started_at) : '');
+    const add = (o, x) => { o.rounds += A.R; o.k += x.k; o.d += x.d; o.a += x.a; o.s += x.s; o.fk += x.fk; o.fd += x.fd; o.trd += x.trd; o.dmg += x.dmg; o.hs += x.hs; o.bs += x.bs; o.ls += x.ls; o.kast += x.kast; o.cla += x.cla; o.clw += x.clw; o.away += x.away; o.faced += x.faced; o.util += x.ab.reduce((s, n) => s + n, 0); };
+    A.st.forEach((x, id) => {
+      add(lobby, x);
+      if (x.p.t !== A.our) return;
+      if (!players.has(id)) players.set(id, Object.assign(rpBlankAgg(), { id, name: x.p.n }));
+      const o = players.get(id); o.name = x.p.n; o.matches++; add(o, x); o.agents[x.p.a] = (o.agents[x.p.a] || 0) + 1;
+      const sc = A.teams.map(t => A.info.filter(q => q.w === t).length), us = sc[A.teams.indexOf(A.our)], them = sc[1 - A.teams.indexOf(A.our)];
+      o.games.push({ id: r.id, label, map: r.map, date: r.started_at, res: us + '–' + them, won: us > them, R: A.R, k: x.k, d: x.d, a: x.a, acs: Math.round(x.s / Math.max(1, A.R)), adr: Math.round(x.dmg / Math.max(1, A.R)), hs: x.hs, shots: x.hs + x.bs + x.ls, fk: x.fk, fd: x.fd, trd: x.trd, agent: x.p.a });
+    });
+    A.duels.forEach(d => {
+      const ev = (extra) => ({ id: r.id, date: r.started_at || '', r: d.r, t: d.t, label, short: 'R' + (d.r + 1) + ' ' + fmtMs(d.t), txt: 'Round ' + (d.r + 1) + ' at ' + fmtMs(d.t) + (extra ? ': ' + extra : '') });
+      const rg = rpRange(d.dist);
+      // everyone: position, range and side records
+      [[d.k, d.kreg, true, d.katk], [d.v, d.vreg, false, !d.katk]].forEach(([id, reg, won, atk]) => {
+        const tgt = [lobby]; if (players.has(id) && A.tOf(id) === A.our) tgt.push(players.get(id));
+        tgt.forEach(o => {
+          won ? o.dw++ : o.dl++;
+          if (reg) { const q = o.reg[reg] = o.reg[reg] || { w: 0, l: 0 }; won ? q.w++ : q.l++; }
+          if (rg) won ? o.rng[rg].w++ : o.rng[rg].l++;
+          won ? o.side[atk ? 'A' : 'D'].w++ : o.side[atk ? 'A' : 'D'].l++;
+        });
+      });
+      if (d.tfd) lobby.tfd++;
+      if (d.t < 20000) lobby.early++;
+      const v = A.tOf(d.v) === A.our ? players.get(d.v) : null;
+      if (!v) return;
+      const where = d.vreg ? ' at ' + d.vreg : '';
+      const by = ' to ' + rpName(A, d.k) + (d.w ? ' (' + d.w + ')' : '');
+      if (d.tfd) { v.tfd++; v.ev.tfd.push(ev('first of the team to die' + where)); }
+      if (d.fb) v.ev.fd.push(ev('died first' + where + by));
+      if (!d.vTraded) v.ev.untraded.push(ev('not traded' + where + by));
+      if (d.vAway) v.ev.away.push(ev('facing away' + where + by));
+      if (d.t < 20000) { v.early++; v.ev.early.push(ev('died ' + fmtMs(d.t) + ' in' + where)); }
+      v.ev.lost.push(Object.assign(ev('lost' + where + (rg ? ', ' + rg.toLowerCase() + ' range' : '') + by), { reg: d.vreg, rng: rg, side: d.katk ? 'D' : 'A' }));
+    });
+  });
+  return { players, lobby };
+}
+// how unusual a rate is compared with everyone in the same matches (z-score on a proportion)
+const rpZ = (x, n, p0) => n && p0 > 0 && p0 < 1 ? (x / n - p0) / Math.sqrt(p0 * (1 - p0) / n) : 0;
+const RP_METRICS = [
+  { key: 'fd', label: 'Dies first in the round', num: a => a.fd, den: a => a.rounds, bad: 'high', min: 20, unit: 'rounds', ev: 'fd' },
+  { key: 'tfd', label: 'First of the team to die', num: a => a.tfd, den: a => a.rounds, bad: 'high', min: 20, unit: 'rounds', ev: 'tfd' },
+  { key: 'open', label: 'Opening duels won', num: a => a.fk, den: a => a.fk + a.fd, bad: 'low', min: 6, unit: 'opening duels' },
+  { key: 'trd', label: 'Deaths traded by a teammate', num: a => a.trd, den: a => a.d, bad: 'low', min: 10, unit: 'deaths', ev: 'untraded' },
+  { key: 'duel', label: 'Duels won', num: a => a.dw, den: a => a.dw + a.dl, bad: 'low', min: 15, unit: 'duels', ev: 'lost' },
+  { key: 'away', label: 'Deaths while facing away from the killer', num: a => a.away, den: a => a.faced, bad: 'high', min: 6, unit: 'deaths with a known view', ev: 'away' },
+  { key: 'early', label: 'Deaths in the first 20 s of a round', num: a => a.early, den: a => a.rounds, bad: 'high', min: 20, unit: 'rounds', ev: 'early' },
+  { key: 'hs', label: 'Headshot %', num: a => a.hs, den: a => a.hs + a.bs + a.ls, bad: 'low', min: 60, unit: 'hits' },
+  { key: 'kast', label: 'KAST (kill, assist, survive or traded)', num: a => a.kast, den: a => a.rounds, bad: 'low', min: 20, unit: 'rounds' },
+  { key: 'clutch', label: 'Clutches won', num: a => a.clw, den: a => a.cla, bad: 'low', min: 4, unit: 'clutches' },
+];
+function rpFindings(p, lobby) {
+  const out = [];
+  RP_METRICS.forEach(m => {
+    const n = m.den(p), x = m.num(p), ln = m.den(lobby), p0 = ln ? m.num(lobby) / ln : 0;
+    if (n < m.min || !ln) return;
+    const z = rpZ(x, n, p0), diff = x / n - p0, worse = m.bad === 'high' ? z > 0 : z < 0;
+    if (Math.abs(z) < 1.5 || Math.abs(diff) < 0.05) return;
+    out.push({ kind: worse ? 'issue' : 'strength', z: Math.abs(z), label: m.label, val: x / n, base: p0, x, n, unit: m.unit, ev: m.ev && worse ? p.ev[m.ev] : null });
+  });
+  // positions, ranges and sides where this player's duel record is well off everyone else's at the same spot
+  const place = (label, mine, all, evf) => { const n = mine.w + mine.l, ln = all.w + all.l; if (n < 5 || ln < 10) return; const p0 = all.w / ln, z = rpZ(mine.w, n, p0), diff = mine.w / n - p0;
+    if (Math.abs(z) < 1.5 || Math.abs(diff) < 0.1) return; const worse = z < 0;
+    out.push({ kind: worse ? 'issue' : 'strength', z: Math.abs(z), label, val: mine.w / n, base: p0, x: mine.w, n, unit: 'duels', rec: mine.w + '–' + mine.l, ev: worse ? p.ev.lost.filter(evf) : null }); };
+  Object.entries(p.reg).forEach(([reg, q]) => place('Duels won at ' + reg, q, lobby.reg[reg] || { w: 0, l: 0 }, e => e.reg === reg));
+  Object.entries(p.rng).forEach(([rg, q]) => place('Duels won at ' + rg.toLowerCase() + ' range (' + ({ Close: 'under 10 m', Mid: '10–25 m', Long: 'over 25 m' })[rg] + ')', q, lobby.rng[rg], e => e.rng === rg));
+  [['A', 'on attack'], ['D', 'on defense']].forEach(([s, l]) => place('Duels won ' + l, p.side[s], lobby.side[s], e => e.side === s));
+  const adr = p.dmg / Math.max(1, p.rounds), ladr = lobby.dmg / Math.max(1, lobby.rounds);
+  if (p.rounds >= 40 && ladr && (adr < ladr * 0.8 || adr > ladr * 1.2)) out.push({ kind: adr < ladr ? 'issue' : 'strength', z: Math.abs(adr / ladr - 1) * 5, label: 'Damage per round', val: adr, base: ladr, raw: true });
+  return out.sort((a, b) => b.z - a.z);
+}
+function rpEvidence(list, pid) {
+  if (!list || !list.length) return '';
+  const groups = new Map();
+  list.slice().sort((a, b) => String(b.date).localeCompare(String(a.date)) || a.r - b.r || a.t - b.t).forEach(e => { if (!groups.has(e.id)) groups.set(e.id, { label: e.label, items: [] }); groups.get(e.id).items.push(e); });
+  const chip = e => '<a class="rp-evc" href="#/replays/' + e.id + '/r' + e.r + '/t' + Math.max(0, e.t - 4000) + '/p' + esc(pid) + '" title="' + esc(e.txt) + ' · click to watch">' + esc(e.short) + '</a>';
+  const rows = Array.from(groups.values()).map(g => '<div class="rp-evg"><span class="small muted">' + esc(g.label) + '</span>' + g.items.map(chip).join('') + '</div>');
+  return '<div class="rp-evs">' + rows.slice(0, 3).join('') + (rows.length > 3 ? '<details><summary class="small muted">' + (rows.length - 3) + ' more replays</summary>' + rows.slice(3).join('') + '</details>' : '') + '</div>';
+}
+async function replayIssues(el) {
+  el.innerHTML = '<div class="page-h"><div><h1>Match replays</h1></div></div>' + rpNav('issues') + '<p class="muted">Adding up every replay…</p>';
+  const [{ data: rows }, maps, { data: link }] = await Promise.all([
+    sb.from('replays').select('id,map,started_at,score,our_team,data').order('started_at', { ascending: false }).limit(40),
+    valMaps(), sb.from('riot_links').select('puuid').eq('user_id', S.me.id).maybeSingle()]);
+  const all = (rows || []).filter(r => r.our_team && r.data && r.data.kills);
+  const mapList = Array.from(new Set(all.map(r => r.map).filter(Boolean))).sort();
+  let games = all.filter(r => !RI.map || r.map === RI.map); if (RI.last) games = games.slice(0, RI.last);
+  games = games.map(r => ({ r, A: rpAnalyze(r.data, r.our_team, maps[String(r.map || '').toLowerCase()] || null) }));
+  const { players, lobby } = rpAggregate(games);
+  const plist = Array.from(players.values()).sort((a, b) => b.matches - a.matches || a.name.localeCompare(b.name));
+  if (!RI.player || !players.has(RI.player)) RI.player = link && players.has(link.puuid) ? link.puuid : '';
+  const head = '<div class="page-h"><div><h1>Match replays</h1><p class="muted">Every replay added up per player. A stat is flagged only when it\'s clearly different from everyone else in the same matches (both teams), so it isn\'t luck from one game. Each flag links to the rounds behind it.</p></div></div>' + rpNav('issues');
+  if (!all.length) { el.innerHTML = head + empty('No replays with a side picked yet. Add replays and set "We were" on each one.'); return; }
+  const ctl = '<div class="row kmctl" style="margin-bottom:12px"><select id="rip"><option value="">Whole team</option>' + plist.map(p => '<option value="' + esc(p.id) + '"' + (RI.player === p.id ? ' selected' : '') + '>' + esc(p.name) + '</option>').join('') + '</select>' +
+    '<select id="rim"><option value="">All maps</option>' + mapList.map(m => '<option' + (RI.map === m ? ' selected' : '') + '>' + esc(m) + '</option>').join('') + '</select>' +
+    '<select id="ril">' + [[0, 'All replays'], [5, 'Last 5 replays'], [10, 'Last 10 replays']].map(([v, l]) => '<option value="' + v + '"' + (RI.last === v ? ' selected' : '') + '>' + l + '</option>').join('') + '</select>' +
+    '<span class="small muted">' + games.length + ' replay' + (games.length === 1 ? '' : 's') + ' · ' + games.reduce((s, g) => s + g.A.R, 0) + ' rounds</span></div>' +
+    (games.length < 3 ? '<p class="small muted">With fewer than 3 replays, expect few flags. Stats need enough rounds before a difference means anything.</p>' : '');
+  const pct = v => Math.round(v * 100) + '%';
+  let body = '';
+  if (!RI.player) {
+    const cols = [['Matches', p => p.matches], ['Rounds', p => p.rounds], ['K/D', p => (p.k / Math.max(1, p.d)).toFixed(2)], ['ADR', p => Math.round(p.dmg / Math.max(1, p.rounds))]];
+    const keyM = ['fd', 'tfd', 'trd', 'duel', 'away', 'hs', 'kast'].map(k => RP_METRICS.find(m => m.key === k));
+    body = '<div class="card"><div class="tablewrap"><table class="rp-matrix"><thead><tr><th>Player</th>' + cols.map(c => '<th class="num">' + c[0] + '</th>').join('') + keyM.map(m => '<th class="num" title="' + esc(m.label) + '">' + esc({ fd: 'Dies first', tfd: 'First of team to die', trd: 'Deaths traded', duel: 'Duels won', away: 'Facing away deaths', hs: 'HS %', kast: 'KAST' }[m.key]) + '</th>').join('') + '<th class="num">Flags</th></tr></thead><tbody>' +
+      plist.map(p => { const f = rpFindings(p, lobby); const fk = {}; f.forEach(x => { const m = RP_METRICS.find(mm => mm.label === x.label); if (m) fk[m.key] = x.kind; });
+        return '<tr data-rip="' + esc(p.id) + '"><td><a href="#" data-rip="' + esc(p.id) + '"><b>' + esc(p.name) + '</b></a> <span class="small muted">' + esc(Object.keys(p.agents).join(', ')) + '</span></td>' + cols.map(c => '<td class="num">' + c[1](p) + '</td>').join('') +
+          keyM.map(m => { const n = m.den(p); return '<td class="num ' + (fk[m.key] === 'issue' ? 'rp-bad' : fk[m.key] === 'strength' ? 'rp-good' : '') + '">' + (n ? pct(m.num(p) / n) : '–') + '</td>'; }).join('') +
+          '<td class="num">' + (f.filter(x => x.kind === 'issue').length ? '<span class="pill red">' + f.filter(x => x.kind === 'issue').length + ' issue' + (f.filter(x => x.kind === 'issue').length > 1 ? 's' : '') + '</span>' : '') + '</td></tr>'; }).join('') +
+      '<tr class="rp-lobby"><td class="muted">Everyone in these matches</td><td></td><td class="num muted">' + lobby.rounds + '</td><td class="num muted">' + (lobby.k / Math.max(1, lobby.d)).toFixed(2) + '</td><td class="num muted">' + Math.round(lobby.dmg / Math.max(1, lobby.rounds)) + '</td>' +
+        keyM.map(m => '<td class="num muted">' + (m.den(lobby) ? pct(m.num(lobby) / m.den(lobby)) : '–') + '</td>').join('') + '<td></td></tr>' +
+      '</tbody></table></div><p class="small muted" style="margin:8px 0 0">Red and green mark stats that are clearly worse or better than everyone else in these matches. Pick a player to see the rounds behind each flag.</p></div>';
+  } else {
+    const p = players.get(RI.player), f = rpFindings(p, lobby);
+    const issues = f.filter(x => x.kind === 'issue'), strengths = f.filter(x => x.kind === 'strength');
+    const card = x => '<div class="rp-find ' + x.kind + '"><div class="rp-find-h"><b>' + esc(x.label) + '</b><span class="small">' +
+        (x.raw ? Math.round(x.val) + ' · everyone ' + Math.round(x.base) : pct(x.val) + (x.rec ? ' (' + x.rec + ')' : ' (' + x.x + ' of ' + x.n + ' ' + esc(x.unit) + ')') + ' · everyone ' + pct(x.base)) + '</span></div>' +
+        '<div class="rp-bars"><span class="rp-me" style="width:' + Math.min(100, (x.raw ? x.val / Math.max(x.val, x.base) : x.val) * 100).toFixed(1) + '%"></span><span class="rp-base" style="left:' + Math.min(100, (x.raw ? x.base / Math.max(x.val, x.base) : x.base) * 100).toFixed(1) + '%"></span></div>' +
+        (x.ev && x.ev.length ? rpEvidence(x.ev, p.id) : '') + '</div>';
+    const regRows = Object.entries(p.reg).filter(([, q]) => q.w + q.l >= 2).sort((a, b) => (b[1].w + b[1].l) - (a[1].w + a[1].l));
+    const k = (v, l) => kpi(v, l);
+    body = '<div class="card"><div class="mini-kpis rp-kpis">' + k(p.matches, 'Replays') + k(p.rounds, 'Rounds') + k((p.k / Math.max(1, p.d)).toFixed(2), 'K/D') + k(Math.round(p.s / Math.max(1, p.rounds)), 'ACS') +
+        k(Math.round(p.dmg / Math.max(1, p.rounds)), 'ADR') + k(p.hs + p.bs + p.ls ? pct(p.hs / (p.hs + p.bs + p.ls)) : '–', 'HS %') + k(p.fk + '–' + p.fd, 'First kills–deaths') + k((p.util / Math.max(1, p.rounds)).toFixed(1), 'Abilities / round') + '</div></div>' +
+      '<div class="rp-findgrid"><div class="card"><h3 style="margin:0 0 8px">Issues <span class="small muted">' + issues.length + '</span></h3>' + (issues.length ? issues.map(card).join('') : '<p class="small muted">Nothing clearly worse than everyone else in these matches.</p>') + '</div>' +
+      '<div class="card"><h3 style="margin:0 0 8px">Strengths <span class="small muted">' + strengths.length + '</span></h3>' + (strengths.length ? strengths.map(card).join('') : '<p class="small muted">Nothing clearly better than everyone else yet.</p>') + '</div></div>' +
+      (regRows.length ? '<div class="card"><h3 style="margin:0 0 8px">Duels by position</h3><div class="tablewrap"><table><thead><tr><th>Position</th><th class="num">Duels</th><th class="num">W–L</th><th class="num">Win %</th><th class="num">Everyone there</th><th></th></tr></thead><tbody>' +
+        regRows.map(([reg, q]) => { const all = lobby.reg[reg] || { w: 0, l: 0 }, lp = all.w + all.l ? all.w / (all.w + all.l) : null, wp = q.w / (q.w + q.l);
+          return '<tr><td><b>' + esc(reg) + '</b></td><td class="num">' + (q.w + q.l) + '</td><td class="num">' + q.w + '–' + q.l + '</td><td class="num ' + (lp != null && q.w + q.l >= 5 ? (wp - lp <= -0.1 ? 'rp-bad' : wp - lp >= 0.1 ? 'rp-good' : '') : '') + '">' + pct(wp) + '</td><td class="num muted">' + (lp != null ? pct(lp) : '–') + '</td>' +
+            '<td>' + (q.l ? '<details><summary class="small">Deaths here</summary>' + rpEvidence(p.ev.lost.filter(e => e.reg === reg), p.id) + '</details>' : '') + '</td></tr>'; }).join('') + '</tbody></table></div></div>' : '') +
+      '<div class="card"><h3 style="margin:0 0 8px">Replay by replay</h3><div class="tablewrap"><table><thead><tr><th>Replay</th><th>Agent</th><th>Result</th><th class="num">K/D/A</th><th class="num">ACS</th><th class="num">ADR</th><th class="num">HS %</th><th class="num">FK–FD</th><th class="num">Deaths traded</th></tr></thead><tbody>' +
+        p.games.map(g => '<tr><td><a href="#/replays/' + g.id + '">' + esc(g.label) + '</a></td><td>' + esc(g.agent) + '</td><td><span class="pill ' + (g.won ? 'green' : 'red') + '">' + esc(g.res) + '</span></td><td class="num">' + g.k + '/' + g.d + '/' + g.a + '</td><td class="num">' + g.acs + '</td><td class="num">' + g.adr + '</td><td class="num">' + (g.shots ? pct(g.hs / g.shots) : '–') + '</td><td class="num">' + g.fk + '–' + g.fd + '</td><td class="num">' + g.trd + '/' + g.d + '</td></tr>').join('') + '</tbody></table></div></div>' +
+      '<p class="small muted">"Everyone" means all ten players in the same replays. Trades use a 3-second window. Facing away means the player\'s last known view (up to 2.5 s before dying) pointed more than 70° away from the killer.</p>';
+  }
+  el.innerHTML = head + ctl + body;
+  const re = () => replayIssues(el);
+  $('#rip', el).onchange = e => { RI.player = e.target.value; re(); };
+  $('#rim', el).onchange = e => { RI.map = e.target.value; re(); };
+  $('#ril', el).onchange = e => { RI.last = Number(e.target.value); re(); };
+  $$('a[data-rip]', el).forEach(a2 => a2.onclick = e => { e.preventDefault(); RI.player = a2.dataset.rip; re(); });
 }
 
 // expose pure helpers for tests
