@@ -1116,3 +1116,12 @@ td.pos, span.pos { color: var(--good); } td.neg, span.neg { color: var(--accent)
 /* callout names on minimaps */
 .mapcall { fill: rgba(255, 255, 255, .62); font: 600 19px Geist, sans-serif; paint-order: stroke; stroke: rgba(11, 15, 20, .85); stroke-width: 4px; pointer-events: none; letter-spacing: .01em; }
 .kmap .mapcall { font-size: 21px; }
+/* replay vision cones */
+.rp-vc .rp-aim { stroke-width: 1.5; stroke-dasharray: 2 6; opacity: .7; }
+.rp-vc.us .rp-aim { stroke: #36c98f; } .rp-vc.them .rp-aim { stroke: #ff4655; } .rp-vc.blue .rp-aim { stroke: #5aa9ff; }
+.rp-vc.dim { opacity: .18; }
+.rp-vc.focus path { filter: brightness(1.5); }
+.rp-vcd path { fill: none; stroke-width: 2.5; stroke-dasharray: 7 6; opacity: .55; }
+.rp-vcd.us path { stroke: #36c98f; } .rp-vcd.them path { stroke: #ff4655; } .rp-vcd.blue path { stroke: #5aa9ff; }
+.rp-vcd.fresh path { opacity: .95; stroke-width: 3.5; }
+.rp-vcd.dim { opacity: .2; }
