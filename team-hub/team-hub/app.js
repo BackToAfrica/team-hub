@@ -5560,6 +5560,13 @@ function rpTracks(A, i) {
   const end = (times.length ? Math.max(...times) : 0) + 4000;
   return { tr, deaths, start, end, ks, r };
 }
+// The recorded view closest in time (Riot only records views at kills, plants and defuses)
+function rpKnownView(list, t, maxBefore) {
+  let best = null;
+  (list || []).forEach(e => { if (e[3] == null) return; if (maxBefore != null && (e[0] > t || t - e[0] > maxBefore)) return; const dt = Math.abs(e[0] - t); if (!best || dt < best.dt) best = { dt, rad: e[3], at: e[0] }; });
+  return best;
+}
+const rpNearestDt = (list, t) => (list || []).reduce((m, e) => Math.min(m, Math.abs(e[0] - t)), Infinity);
 function rpPosAt(list, t) {
   if (!list || !list.length) return null;
   if (t <= list[0][0]) return list[0];
@@ -5596,7 +5603,7 @@ function rpViewerTab(box, A, ctx) {
         '<select id="rpvis" title="Vision cones: where each player is looking">' + [['cone', 'Vision cones'], ['fov', 'Full field of view'], ['off', 'No vision cones']].map(([v, l]) => '<option value="' + v + '"' + (RV.vis === v ? ' selected' : '') + '>' + l + '</option>').join('') + '</select>' +
         (ctx.cal && ctx.cal.callouts ? '<label class="small row" style="gap:4px"><input type="checkbox" id="rpcalls"' + (RV.calls ? ' checked' : '') + '> Callouts</label>' : '') + '</div>' +
       '<p class="small error" id="rpnomap" style="margin:8px 0 0"' + (ctx.cal ? ' hidden' : '') + '>The map picture couldn\'t load (valorant-api.com didn\'t answer), so players are drawn on a blank square. Reload to try again.</p>' +
-      '<p class="small muted" style="margin:8px 0 0">Positions and view directions are exact at every kill, plant and defuse; in between they\'re drawn in a straight line, so treat paths as a guide.' + (A.face ? ' The cone shows where each player is looking. A dashed cone stays where someone died, pointing the way they were last looking: the angle they were holding.' : ' View directions aren\'t available for this match.') + '</p></div>' +
+      '<p class="small muted" style="margin:8px 0 0">Positions and view directions are exact at every kill, plant and defuse; in between they\'re drawn in a straight line, so treat paths as a guide.' + (A.face ? ' Riot only records where players are and where they look at each kill, plant and defuse. Cones appear only around those moments; a faded, dashed player is between recorded moments, so their spot is an estimate. A dashed cone marks where someone died and the way they were looking just before. Utility (smokes, flashes, walls) isn\'t in Riot\'s match data, so it can\'t be shown.' : ' View directions aren\'t available for this match.') + '</p></div>' +
     '<div class="rp-side"><div class="card"><h3 style="margin:0 0 6px" id="rptitle"></h3><div id="rpfeed" class="rp-feed"></div></div><div class="card" id="rploads"></div><div class="card" id="rpnotes"></div></div></div>';
   const svg = $('#rpsvg', box);
   let tk = rpTracks(A, RV.round);
@@ -5659,13 +5666,19 @@ function rpViewerTab(box, A, ctx) {
       const isDead = dth && t >= dth.t;
       const pos = rpPosAt(tk.tr.get(id), Math.min(t, dth ? dth.t : t));
       const dim = RV.focus && RV.focus !== id ? ' dim' : '';
-      const showVis = RV.vis !== 'off' && A.face && pos && pos[3] != null;
-      if (showVis && !isDead) { const [u, v] = tf(pos[1], pos[2]); n.cone.setAttribute('display', ''); n.cone.setAttribute('transform', 'translate(' + u.toFixed(1) + ' ' + v.toFixed(1) + ') rotate(' + dirOf(pos[1], pos[2], pos[3]).toFixed(1) + ')'); n.cone.setAttribute('class', 'rp-vc ' + col(n.p.t) + dim + (RV.focus === id ? ' focus' : '')); }
+      const list = tk.tr.get(id);
+      // Cones only show the direction Riot actually recorded, and only close to that moment: full within 1 s, fading out by 2.5 s.
+      // Between recorded moments nobody knows where a player looked, so no cone is drawn rather than a guessed one.
+      const kv = RV.vis !== 'off' && A.face && pos && !isDead ? rpKnownView(list, t) : null;
+      if (kv && kv.dt <= 2500) { const [u, v] = tf(pos[1], pos[2]); n.cone.setAttribute('display', ''); n.cone.setAttribute('opacity', (kv.dt <= 1000 ? 1 : 1 - (kv.dt - 1000) / 1500).toFixed(2)); n.cone.setAttribute('transform', 'translate(' + u.toFixed(1) + ' ' + v.toFixed(1) + ') rotate(' + dirOf(pos[1], pos[2], kv.rad).toFixed(1) + ')'); n.cone.setAttribute('class', 'rp-vc ' + col(n.p.t) + dim + (RV.focus === id ? ' focus' : '')); }
       else n.cone.setAttribute('display', 'none');
-      if (showVis && isDead && dth.x != null) { const [u, v] = tf(dth.x, dth.y); n.dcone.setAttribute('display', ''); n.dcone.setAttribute('transform', 'translate(' + u.toFixed(1) + ' ' + v.toFixed(1) + ') rotate(' + dirOf(pos[1], pos[2], pos[3]).toFixed(1) + ')'); n.dcone.setAttribute('class', 'rp-vcd ' + col(n.p.t) + dim + (t - dth.t < 2500 ? ' fresh' : '')); }
+      // dashed cone where they died: their view from the 2.5 s before dying, if Riot recorded one
+      const dv = RV.vis !== 'off' && A.face && isDead && dth.x != null ? rpKnownView(list, dth.t, 2500) : null;
+      if (dv) { const [u, v] = tf(dth.x, dth.y); n.dcone.setAttribute('display', ''); n.dcone.setAttribute('transform', 'translate(' + u.toFixed(1) + ' ' + v.toFixed(1) + ') rotate(' + dirOf(dth.x, dth.y, dv.rad).toFixed(1) + ')'); n.dcone.setAttribute('class', 'rp-vcd ' + col(n.p.t) + dim + (t - dth.t < 2500 ? ' fresh' : '')); }
       else n.dcone.setAttribute('display', 'none');
+      const est = pos && !isDead && rpNearestDt(list, t) > 3000 ? ' est' : '';
       if (!pos || isDead) { n.g.setAttribute('display', 'none'); }
-      else { const [u, v] = tf(pos[1], pos[2]); n.g.setAttribute('display', ''); n.g.setAttribute('transform', 'translate(' + u.toFixed(1) + ' ' + v.toFixed(1) + ')'); n.g.setAttribute('class', 'rp-pl ' + col(n.p.t) + dim);
+      else { const [u, v] = tf(pos[1], pos[2]); n.g.setAttribute('display', ''); n.g.setAttribute('transform', 'translate(' + u.toFixed(1) + ' ' + v.toFixed(1) + ')'); n.g.setAttribute('class', 'rp-pl ' + col(n.p.t) + dim + est);
         n.lab.setAttribute('display', RV.names ? '' : 'none'); aliveC[n.p.t]++; }
       if (isDead && dth.x != null) { const [u, v] = tf(dth.x, dth.y); n.dead.setAttribute('display', ''); n.dead.setAttribute('transform', 'translate(' + u.toFixed(1) + ' ' + v.toFixed(1) + ')'); n.dead.setAttribute('class', 'rp-dead ' + col(n.p.t) + dim); }
       else n.dead.setAttribute('display', 'none');
@@ -5701,7 +5714,7 @@ function rpViewerTab(box, A, ctx) {
   $('#rpvis', box).onchange = e => { RV.vis = e.target.value; nodes.forEach(n => { n.coneFill.setAttribute('d', coneD()); n.dconeP.setAttribute('d', coneD(0.55)); n.coneAim.setAttribute('x2', coneR()); }); $$('.rpvcg', svg).forEach(g => g.setAttribute('r', coneR())); frame(true); };
   if ($('#rpcalls', box)) $('#rpcalls', box).onchange = e => { RV.calls = e.target.checked; gCalls.setAttribute('display', RV.calls ? '' : 'none'); };
   $$('[data-rd]', box).forEach(b => b.onclick = () => { RV.round = Number(b.dataset.rd); RV.t = 0; RV.playing = false; rpViewerTab(box, A, ctx); });
-  $$('[data-kt]', box).forEach(b => b.onclick = () => { RV.t = Math.max(tk.start, Number(b.dataset.kt) - 2500); setPlay(false); frame(true); });
+  $$('[data-kt]', box).forEach(b => b.onclick = () => { RV.t = Math.max(tk.start, Number(b.dataset.kt) - 1500); setPlay(false); frame(true); });
   frame(true);
   if (RV.playing) requestAnimationFrame(loop);
 }

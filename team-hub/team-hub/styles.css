@@ -1145,3 +1145,7 @@ td.rp-good { color: var(--good); font-weight: 600; background: color-mix(in srgb
 .rp-evg > .small { min-width: 92px; }
 .rp-evc { font-size: .78rem; border: 1px solid var(--line); border-radius: 6px; padding: 3px 7px; color: var(--text); text-decoration: none; background: var(--panel-2); }
 .rp-evc:hover { border-color: var(--accent); }
+/* replay: between recorded moments the position is an estimate */
+.rp-pl.est { opacity: .5; }
+.rp-pl.est .rp-dot { stroke: rgba(255, 255, 255, .85); stroke-dasharray: 5 4; stroke-width: 2.5; }
+.rp-pl.est.dim { opacity: .2; }
