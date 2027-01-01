@@ -4277,6 +4277,14 @@ function valMaps() {
   }).catch(() => { VMAPS.p = null; return {}; });
   return VMAPS.p;
 }
+// Callout names (A Long, Mid Window...) drawn on the minimap so it's clear where each fight was
+function calloutLabelsSvg(cal, tr) {
+  return ((cal && cal.callouts) || []).filter(c => c.location && c.regionName).map(c => {
+    const [u, v] = tr(c.location.x, c.location.y); const sup = c.superRegionName || '';
+    const txt = /side$/i.test(sup) ? (/attacker/i.test(sup) ? 'Atk ' : 'Def ') + c.regionName : ((/^(A|B|C|Mid)$/.test(sup) ? sup + ' ' : '') + c.regionName);
+    return '<text class="mapcall" x="' + u.toFixed(0) + '" y="' + v.toFixed(0) + '" text-anchor="middle">' + esc(txt) + '</text>';
+  }).join('');
+}
 // pts: [{ x, y, ox, oy, k: true for a kill / false for a death, t: tooltip }] in game units
 function killMapHtml(cal, pts, opts) {
   opts = opts || {};
@@ -4288,11 +4296,11 @@ function killMapHtml(cal, pts, opts) {
     tr = (x, y) => [60 + (y - mny) / span * 880, 60 + (x - mnx) / span * 880];
   }
   const ok = p => p.x != null && p.y != null;
-  let svg = '';
+  let svg = cal && opts.labels !== false ? calloutLabelsSvg(cal, tr) : '';
   if (opts.heat) pts.filter(ok).forEach(p => { const [a, b] = tr(p.x, p.y); svg += '<circle cx="' + a.toFixed(0) + '" cy="' + b.toFixed(0) + '" r="34" fill="' + (p.k ? '#3ba55d' : '#ff4655') + '" opacity=".13"/>'; });
   if (opts.lines) pts.filter(p => ok(p) && p.ox != null && p.oy != null).forEach(p => { const [a, b] = tr(p.x, p.y), [c, d] = tr(p.ox, p.oy); svg += '<line x1="' + a.toFixed(0) + '" y1="' + b.toFixed(0) + '" x2="' + c.toFixed(0) + '" y2="' + d.toFixed(0) + '" stroke="' + (p.k ? '#3ba55d' : '#ff4655') + '" stroke-width="2" opacity=".45"/>'; });
   pts.filter(ok).forEach(p => { const [a, b] = tr(p.x, p.y); svg += '<circle cx="' + a.toFixed(0) + '" cy="' + b.toFixed(0) + '" r="' + (p.fb ? 11 : 8) + '" fill="' + (p.k ? '#3ba55d' : '#ff4655') + '" stroke="' + (p.fb ? '#fff' : '#0b0f14') + '" stroke-width="' + (p.fb ? 3 : 2) + '"><title>' + esc(p.t || '') + '</title></circle>'; });
-  return '<div class="kmap">' + (cal ? '<img src="' + esc(cal.displayIcon) + '" alt="" loading="lazy">' : '<div class="kmap-blank"></div>') + '<svg viewBox="0 0 1000 1000" preserveAspectRatio="none">' + svg + '</svg></div>' +
+  return '<div class="kmap">' + (cal ? '<img src="' + esc(cal.displayIcon) + '" alt="">' : '<div class="kmap-blank"></div>') + '<svg viewBox="0 0 1000 1000" preserveAspectRatio="none">' + svg + '</svg></div>' +
     (cal ? '' : '<p class="small muted" style="margin:6px 0 0">Map image couldn\'t load, so positions are shown on a blank square.</p>');
 }
 function killLegend() { return '<div class="kleg small"><span><i style="background:#3ba55d"></i>Kill (where they stood)</span><span><i style="background:#ff4655"></i>Death</span><span><i class="fb"></i>First kill / death of the round</span></div>'; }
@@ -5366,7 +5374,7 @@ function rpInsights(A) {
   return out.sort((a, b) => order[a[0]] - order[b[0]]);
 }
 // ---- the page
-const RV = { tab: 'replay', round: 0, t: 0, playing: false, speed: 2, names: true, cones: true, focus: '', dPlayer: '', dSide: '', dFb: false, dLines: true };
+const RV = { tab: 'replay', round: 0, t: 0, playing: false, speed: 2, names: true, cones: true, calls: true, focus: '', dPlayer: '', dSide: '', dFb: false, dLines: true };
 PAGES.replays = async function (el) {
   const id = Number((location.hash.split('/')[2] || '').replace(/\D/g, ''));
   if (id) return replayView(el, id);
@@ -5566,13 +5574,15 @@ function rpViewerTab(box, A, ctx) {
   const roundsHtml = A.info.map(r => { const won = T ? r.w === T : null;
     return '<button class="rp-rd ' + (won === null ? (/red/i.test(r.w) ? 'red' : 'blue') : won ? 'w' : 'l') + (r.i === RV.round ? ' on' : '') + (r.i === 12 ? ' half' : '') + '" data-rd="' + r.i + '" title="Round ' + (r.i + 1) + (r.plant && r.plant.s ? ' · plant ' + esc(r.plant.s) : '') + '">' + (r.i + 1) + '</button>'; }).join('');
   box.innerHTML = '<div class="card rp-roundbar"><div class="rp-rds">' + roundsHtml + '</div></div>' +
-    '<div class="rp-grid"><div class="card rp-mapcard"><div class="rp-map">' + (ctx.cal ? '<img src="' + esc(ctx.cal.displayIcon) + '" alt="">' : '<div class="kmap-blank"></div>') + '<svg id="rpsvg" viewBox="0 0 1000 1000" preserveAspectRatio="none"></svg><div class="rp-hud" id="rphud"></div></div>' +
+    '<div class="rp-grid"><div class="card rp-mapcard"><div class="rp-map">' + (ctx.cal ? '<img src="' + esc(ctx.cal.displayIcon) + '" alt="" onerror="this.replaceWith(Object.assign(document.createElement(\'div\'),{className:\'kmap-blank\'}));var n=document.getElementById(\'rpnomap\');if(n)n.hidden=false">' : '<div class="kmap-blank"></div>') + '<svg id="rpsvg" viewBox="0 0 1000 1000" preserveAspectRatio="none"></svg><div class="rp-hud" id="rphud"></div></div>' +
       '<div class="rp-ctl"><button class="btn small" id="rpplay">▶ Play</button><input type="range" id="rpscrub" min="0" max="1000" value="0" class="grow"><span class="small rp-clock" id="rpclock">0:00</span></div>' +
       '<div class="rp-ticks" id="rpticks"></div>' +
       '<div class="row rp-opts"><select id="rpspd">' + [1, 2, 4, 8].map(s => '<option value="' + s + '"' + (RV.speed === s ? ' selected' : '') + '>' + s + '× speed</option>').join('') + '</select>' +
         '<select id="rpfocus"><option value="">Everyone</option>' + (A.D.players || []).map(p => '<option value="' + esc(p.id) + '"' + (RV.focus === p.id ? ' selected' : '') + '>' + esc(p.n) + ' (' + esc(p.a) + ')</option>').join('') + '</select>' +
         '<label class="small row" style="gap:4px"><input type="checkbox" id="rpnames"' + (RV.names ? ' checked' : '') + '> Names</label>' +
-        '<label class="small row" style="gap:4px"><input type="checkbox" id="rpcones"' + (RV.cones ? ' checked' : '') + '> Where they\'re looking</label></div>' +
+        '<label class="small row" style="gap:4px"><input type="checkbox" id="rpcones"' + (RV.cones ? ' checked' : '') + '> Where they\'re looking</label>' +
+        (ctx.cal && ctx.cal.callouts ? '<label class="small row" style="gap:4px"><input type="checkbox" id="rpcalls"' + (RV.calls ? ' checked' : '') + '> Callouts</label>' : '') + '</div>' +
+      '<p class="small error" id="rpnomap" style="margin:8px 0 0"' + (ctx.cal ? ' hidden' : '') + '>The map picture couldn\'t load (valorant-api.com didn\'t answer), so players are drawn on a blank square. Reload to try again.</p>' +
       '<p class="small muted" style="margin:8px 0 0">Positions are exact at every kill, plant and defuse; in between they\'re drawn in a straight line, so treat paths as a guide.' + (A.face ? '' : ' View directions aren\'t available for this match.') + '</p></div>' +
     '<div class="rp-side"><div class="card"><h3 style="margin:0 0 6px" id="rptitle"></h3><div id="rpfeed" class="rp-feed"></div></div><div class="card" id="rploads"></div><div class="card" id="rpnotes"></div></div></div>';
   const svg = $('#rpsvg', box);
@@ -5583,6 +5593,7 @@ function rpViewerTab(box, A, ctx) {
   const ns = 'http://www.w3.org/2000/svg';
   const mk = (tag, attrs, parent) => { const n = document.createElementNS(ns, tag); Object.entries(attrs || {}).forEach(([k, v]) => n.setAttribute(k, v)); (parent || svg).appendChild(n); return n; };
   svg.innerHTML = '<defs><clipPath id="rpclip"><circle r="15" cx="0" cy="0"/></clipPath></defs>';
+  const gCalls = mk('g', { class: 'rp-calls' }); gCalls.innerHTML = ctx.cal ? calloutLabelsSvg(ctx.cal, tf) : ''; gCalls.setAttribute('display', RV.calls ? '' : 'none');
   const gSpike = mk('g', {}), gLines = mk('g', {}), gDead = mk('g', {}), gLive = mk('g', {});
   const nodes = new Map();
   (A.D.players || []).forEach(p => {
@@ -5660,6 +5671,7 @@ function rpViewerTab(box, A, ctx) {
   $('#rpfocus', box).onchange = e => { RV.focus = e.target.value; frame(true); };
   $('#rpnames', box).onchange = e => { RV.names = e.target.checked; frame(true); };
   $('#rpcones', box).onchange = e => { RV.cones = e.target.checked; frame(true); };
+  if ($('#rpcalls', box)) $('#rpcalls', box).onchange = e => { RV.calls = e.target.checked; gCalls.setAttribute('display', RV.calls ? '' : 'none'); };
   $$('[data-rd]', box).forEach(b => b.onclick = () => { RV.round = Number(b.dataset.rd); RV.t = 0; RV.playing = false; rpViewerTab(box, A, ctx); });
   $$('[data-kt]', box).forEach(b => b.onclick = () => { RV.t = Math.max(tk.start, Number(b.dataset.kt) - 2500); setPlay(false); frame(true); });
   frame(true);

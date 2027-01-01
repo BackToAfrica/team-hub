@@ -1113,3 +1113,6 @@ td.pos, span.pos { color: var(--good); } td.neg, span.neg { color: var(--accent)
 .rp-rounds td { vertical-align: middle; }
 @media (max-width: 900px) { .rp-grid { grid-template-columns: 1fr; } .rp-ticks { margin: 2px 50px 0 84px; } }
 .rp-opts select { width: auto; }
+/* callout names on minimaps */
+.mapcall { fill: rgba(255, 255, 255, .62); font: 600 19px Geist, sans-serif; paint-order: stroke; stroke: rgba(11, 15, 20, .85); stroke-width: 4px; pointer-events: none; letter-spacing: .01em; }
+.kmap .mapcall { font-size: 21px; }
