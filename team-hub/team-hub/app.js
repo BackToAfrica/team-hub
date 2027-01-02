@@ -1343,7 +1343,7 @@ PAGES.reviews = async function (el) {
         '<div class="row small" style="gap:6px;margin-top:6px">' + (r.date ? '<span class="muted">' + fmtDate(r.date) + '</span>' : '') + (r.opponent ? '<span class="muted">vs ' + esc(r.opponent) + '</span>' : '') + (r.type ? '<span class="pill">' + esc(r.type) + '</span>' : '') + (r.map ? '<span class="pill">' + esc(r.map) + '</span>' : '') + (r.score ? '<span class="pill green">' + esc(r.score) + '</span>' : '') +
         (isStaff() ? '<span class="pill ' + (r.published ? 'green' : '') + '">' + (r.published ? 'Shared with players' : r.owner_id && r.owner_id !== S.me.id ? 'Player upload' : 'Coach only') + '</span>' : r.owner_id === S.me.id && !r.published ? '<span class="pill">My VOD · private</span>' : '') +
         (n ? '<span class="pill red">' + n + ' to work on</span>' : '') + '</div></div></a>'; }).join('') + '</div>'
-      : '<div class="vod-empty"><div class="vod-empty-icon">▶</div><h3>' + (isStaff() ? 'Your video library starts here' : 'No shared VOD reviews yet') + '</h3><p>' + (isStaff() ? 'Paste a YouTube, Twitch, or direct video link. Team Hub will create a review room so your staff can add notes, timestamps, and player action items.' : 'Upload a recording of your own game to watch it here and save notes at the moments that matter. VODs your coaches share will show up here too.') + '</p>' + (isStaff() ? '<button class="btn" id="uploadvod-empty">Add your first VOD</button>' : '<button class="btn" id="myvod-empty">Upload my first VOD</button>') + '</div>') +
+      : '<div class="vod-empty"><div class="vod-empty-icon">▶</div><h3>' + (isStaff() ? 'Your video library starts here' : 'No shared VOD reviews yet') + '</h3><p>' + (isStaff() ? 'Paste a YouTube, Twitch, or direct video link. Team Hub will create a review room so your staff can add notes, timestamps, and player action items.' : 'Upload a recording of your own game, or paste its YouTube link, to watch it here and save notes at the moments that matter. VODs your coaches share will show up here too.') + '</p>' + (isStaff() ? '<button class="btn" id="uploadvod-empty">Add your first VOD</button>' : '<button class="btn" id="myvod-empty">Upload my first VOD</button>') + '</div>') +
     '</div></div>';
   const launch = () => vodUploadModal();
   if ($('#uploadvod')) $('#uploadvod').onclick = launch;
@@ -1395,7 +1395,7 @@ async function uploadVodFile(file, storagePath, onProgress) {
 }
 
 function vodUploadModal() {
-  openModal('<div class="vod-upload-modal"><div class="eyebrow">AI MATCH IMPORT</div><h2>Upload a scrim VOD</h2><p class="muted small">Upload the actual video file and Team Hub will scan the recording for the match details. You can review everything before sharing it with players.</p><form id="vodupload" class="stack">' +
+  openModal('<div class="vod-upload-modal"><div class="eyebrow">AI MATCH IMPORT</div><h2>Upload a scrim VOD</h2>' + vodSourceTabs('file', true) + '<p class="muted small">Upload the actual video file and Team Hub will scan the recording for the match details. You can review everything before sharing it with players.</p><form id="vodupload" class="stack">' +
     '<label class="f"><span>VOD file *</span><input type="file" name="video" accept="video/mp4,video/quicktime,video/webm,video/x-matroska,video/x-msvideo,.mp4,.mov,.webm,.mkv,.avi" required></label>' +
     '<div class="vod-provider-hint">Supported formats: MP4, MOV, WebM, MKV, AVI · Maximum file size: 2 GB. The original recording is stored privately for your team.</div>' +
     '<div id="vod-upload-progress" class="small muted" aria-live="polite" style="min-height:18px"></div>' +
@@ -1403,6 +1403,7 @@ function vodUploadModal() {
     '<div class="vod-form-grid"><label class="f"><span>Recording type</span><select name="type"><option>Scrim</option><option>Official match</option><option>Practice</option><option>Pro reference</option></select></label><label class="f"><span>POV player (optional)</span><input name="pov" placeholder="Player IGN"></label></div>' +
     '<div class="vod-upload-note"><b>What AI will look for</b><span>Match title, opponent, date when visible, map, team names, final score, match result, duration, and a short match summary. Anything unclear stays blank for the coach to correct. AI video analysis uses your connected TwelveLabs account and may consume its video-analysis allowance.</span></div>' +
     '<div class="row"><button class="btn" type="submit">Upload &amp; analyze VOD</button><button class="btn ghost" type="button" data-close>Cancel</button></div></form></div>', m => {
+      wireVodSourceTabs(m, true);
       $('#vodupload', m).onsubmit = async e => {
         e.preventDefault();
         const form = e.target, file = form.video.files && form.video.files[0];
@@ -1456,7 +1457,7 @@ function vodUploadModal() {
 
 function playerVodModal() {
   if (!S.me || !S.me.team_id || !S.me.approved) { toast('Join your team before uploading VODs'); return; }
-  openModal('<div class="vod-upload-modal"><div class="eyebrow">MY VODS</div><h2>Upload a VOD</h2><p class="muted small">Upload a recording of your game to watch it here and save notes at the exact moments that matter. Only you and your coaches can see it.</p><form id="myvodf" class="stack">' +
+  openModal('<div class="vod-upload-modal"><div class="eyebrow">MY VODS</div><h2>Upload a VOD</h2>' + vodSourceTabs('file', false) + '<p class="muted small">Upload a recording of your game to watch it here and save notes at the exact moments that matter. Only you and your coaches can see it.</p><form id="myvodf" class="stack">' +
     '<label class="f"><span>Video file *</span><input type="file" name="video" accept="video/mp4,video/quicktime,video/webm,video/x-matroska,.mp4,.mov,.webm,.mkv" required></label>' +
     '<div class="vod-provider-hint">MP4 plays best in every browser · Max 2 GB. Keep this window open until the upload finishes.</div>' +
     '<label class="f"><span>Title</span><input name="title" maxlength="120" placeholder="e.g. Ascent ranked: retakes on B"></label>' +
@@ -1464,6 +1465,7 @@ function playerVodModal() {
     '<div class="vod-form-grid"><label class="f"><span>Date played</span><input type="date" name="date" value="' + todayISO() + '"></label><label class="f"><span>Opponent (optional)</span><input name="opponent" maxlength="80"></label></div>' +
     '<div id="myvodprog" class="small muted" aria-live="polite" style="min-height:18px"></div>' +
     '<div class="row"><button class="btn" type="submit">Upload VOD</button><button class="btn ghost" type="button" data-close>Cancel</button></div></form></div>', m => {
+    wireVodSourceTabs(m, false);
     $('#myvodf', m).onsubmit = async e => {
       e.preventDefault();
       const form = e.target, file = form.video.files && form.video.files[0];
@@ -6120,6 +6122,42 @@ function rsSyncReport(r) {
     (bad.length ? '<p class="small rs-bad">Couldn\'t update: ' + bad.map(x => who(x) + ': ' + esc(x.error || 'unknown error')).join('; ') + '</p>' : '') +
     (nl.length ? '<p class="small muted">No Riot ID linked: ' + nl.map(esc).join(', ') + '. They can link it on My stats, or a coach can add it in <a href="#/coach/members">Coach panel → Members</a> with the Riot ID button.</p>' : '') +
     '</div>';
+}
+// ---- Add a VOD by YouTube / Twitch link (for VODs people already uploaded somewhere)
+function vodSourceTabs(mode, staff) {
+  return '<div class="tabs vod-src"><a href="#" data-vsrc="file" class="' + (mode === 'file' ? 'active' : '') + '">' + (staff ? 'Upload a file' : 'Upload a file') + '</a><a href="#" data-vsrc="link" class="' + (mode === 'link' ? 'active' : '') + '">Paste a YouTube link</a></div>';
+}
+function wireVodSourceTabs(m, staff) {
+  $$('[data-vsrc]', m).forEach(a => a.onclick = e => { e.preventDefault(); if (a.classList.contains('active')) return; closeModal();
+    if (a.dataset.vsrc === 'link') vodLinkModal(staff); else if (staff) vodUploadModal(); else playerVodModal(); });
+}
+function vodLinkModal(staff) {
+  if (!S.me || !S.me.team_id || !S.me.approved) { toast('Join your team before adding VODs'); return; }
+  const types = staff ? ['Scrim', 'Official match', 'Practice', 'Pro reference'] : ['Ranked', 'Scrim', 'Official match', 'Practice'];
+  openModal('<div class="vod-upload-modal"><div class="eyebrow">' + (staff ? 'ADD A VOD' : 'MY VODS') + '</div><h2>' + (staff ? 'Add a VOD' : 'Add a VOD') + '</h2>' + vodSourceTabs('link', staff) +
+    '<p class="muted small">Paste the link to a VOD that\'s already on YouTube (or a Twitch past broadcast). It plays right here, and notes jump to the exact moment. ' + (staff ? 'It stays coach-only until you share it with players.' : 'Only you and your coaches can see it.') + ' Unlisted YouTube videos work; private ones won\'t play.</p><form id="vodlinkf" class="stack">' +
+    '<label class="f"><span>YouTube or Twitch link *</span><input name="url" type="url" required maxlength="500" placeholder="https://www.youtube.com/watch?v=… or https://youtu.be/…"></label>' +
+    '<div id="vodlinkprev" class="vod-link-prev"></div>' +
+    '<label class="f"><span>Title</span><input name="title" maxlength="120" placeholder="e.g. Scrim vs Ghost Gaming on Haven"></label>' +
+    '<div class="vod-form-grid"><label class="f"><span>Type</span><select name="type">' + types.map(t => '<option>' + t + '</option>').join('') + '</select></label><label class="f"><span>Map</span><input name="map" maxlength="40" placeholder="Haven"></label></div>' +
+    '<div class="vod-form-grid"><label class="f"><span>Date played</span><input type="date" name="date" value="' + todayISO() + '"></label><label class="f"><span>Opponent (optional)</span><input name="opponent" maxlength="80"></label></div>' +
+    '<label class="f"><span>Whose POV (optional)</span><input name="pov" maxlength="40" placeholder="Player IGN" value="' + (staff ? '' : esc(S.me.ign || nameOf(S.me) || '')) + '"></label>' +
+    '<div class="row"><button class="btn" type="submit">Add VOD</button><button class="btn ghost" type="button" data-close>Cancel</button></div></form></div>', m => {
+    wireVodSourceTabs(m, staff);
+    const f = $('#vodlinkf', m), prev = $('#vodlinkprev', m);
+    const check = () => { const vi = videoInfo(f.url.value.trim()); const ok = vi && (vi.kind === 'yt' || vi.kind === 'tw');
+      prev.innerHTML = !f.url.value.trim() ? '' : ok ? thumbHtml(vi) + '<span class="small muted">' + (vi.kind === 'yt' ? 'YouTube video found' : 'Twitch video found') + (vi.t ? ' · starts at ' + fmtTs(vi.t) : '') + '</span>' : '<span class="small rs-bad">That doesn\'t look like a YouTube or Twitch video link.</span>'; return ok; };
+    f.url.oninput = check;
+    f.onsubmit = async e => {
+      e.preventDefault();
+      if (!check()) { toast('Paste a YouTube or Twitch video link'); return; }
+      const b = $('button[type="submit"]', f); b.disabled = true; b.textContent = 'Adding…';
+      const { data, error } = await sb.rpc('add_vod_link', { p_url: videoInfo(f.url.value.trim()).url, p_title: f.title.value.trim() || null, p_type: f.type.value, p_map: f.map.value.trim() || null, p_date: f.date.value || null, p_pov: f.pov.value.trim() || null, p_opponent: f.opponent.value.trim() || null });
+      if (error) { b.disabled = false; b.textContent = 'Add VOD'; toast(/add_vod_link/.test(error.message || '') ? 'Adding VODs by link isn\'t switched on yet. Ask your coach.' : error.message, 8000); return; }
+      S.cache = {}; closeModal(); toast('VOD added. Press play and add notes as you watch.');
+      location.hash = '#/reviews/' + data; render();
+    };
+  });
 }
 // expose pure helpers for tests
 window.__TEAMHUB__ = { vrfMatchId: vrfMatchId, rpAnalyze: rpAnalyze, goalValue: goalValue, tryAvg: tryAvg, compStats: compStats, lineChart: lineChart, teamAnalytics: teamAnalytics, playerAnalytics: playerAnalytics, buildInsights: buildInsights, makePracticePlan: makePracticePlan, metricValue: metricValue, md: md, planImport: planImport, mergeWork: mergeWork, coerce: coerce, compAnalysis: compAnalysis, calcStreak: calcStreak, parseCSV: parseCSV, TABLES: TABLES, normName: normName };

@@ -1,0 +1,19 @@
+[
+ {"go":"file:///home/claude/teamapp-test/index.html?as=u-coach#/reviews","wait":3500},
+ {"js":"document.querySelector('#uploadvod').click(); 1","wait":800},
+ {"js":"[...document.querySelectorAll('[data-vsrc]')].map(a=>a.innerText+(a.classList.contains('active')?'*':'')).join(' | ')","print":true},
+ {"js":"document.querySelector('[data-vsrc=\"link\"]').click(); 1","wait":800},
+ {"js":"const fl=document.querySelector('#vodlinkf'); fl.url.value='https://example.com/video'; fl.url.dispatchEvent(new Event('input')); document.querySelector('#vodlinkprev').innerText","print":true},
+ {"js":"const fl2=document.querySelector('#vodlinkf'); fl2.url.value='https://youtu.be/dQw4w9WgXcQ?t=95'; fl2.url.dispatchEvent(new Event('input')); fl2.title.value='Scrim vs Ghost on Haven'; fl2.map.value='Haven'; fl2.opponent.value='Ghost Gaming'; [document.querySelector('#vodlinkprev').innerText, [...fl2.type.options].map(o=>o.text).join(',')].join(' | ')","print":true},
+ {"js":"document.querySelector('#vodlinkf').requestSubmit(); 1","wait":2500},
+ {"js":"[location.hash, (document.querySelector('iframe')||{}).src, (document.querySelector('main')||document.body).innerText.includes('Scrim vs Ghost on Haven')].join(' | ')","print":true},
+ {"shot":"vod-link.png"},
+ {"go":"file:///home/claude/teamapp-test/index.html?as=u-fear#/reviews","wait":3500},
+ {"js":"document.querySelector('#myvod').click(); 1","wait":800},
+ {"js":"document.querySelector('[data-vsrc=\"link\"]').click(); 1","wait":800},
+ {"js":"const f3=document.querySelector('#vodlinkf'); [f3.pov.value, [...f3.type.options].map(o=>o.text).join(',')].join(' | ')","print":true},
+ {"js":"const f4=document.querySelector('#vodlinkf'); f4.url.value='https://www.youtube.com/watch?v=abcdefghijk'; f4.url.dispatchEvent(new Event('input')); f4.requestSubmit(); 1","wait":2500},
+ {"js":"[location.hash, (document.querySelector('iframe')||{}).src ? 'embedded' : 'no embed'].join(' | ')","print":true},
+ {"js":"document.querySelector('[data-close]') ? 1 : 0; location.hash='#/reviews'; 1","wait":2500},
+ {"js":"[...document.querySelectorAll('.vcard')].filter(c=>/My VOD|VOD/.test(c.innerText)).length + ' cards; private pill: ' + !!document.querySelector('.vcard .pill') ","print":true}
+]
