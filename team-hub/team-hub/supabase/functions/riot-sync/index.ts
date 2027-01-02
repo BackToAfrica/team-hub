@@ -24,13 +24,19 @@ const AGENT_ROLE: Record<string, string> = {
   Sage: "Sentinel", Cypher: "Sentinel", Killjoy: "Sentinel", Chamber: "Sentinel", Deadlock: "Sentinel", Vyse: "Sentinel", Veto: "Sentinel",
 };
 
-async function henrik(path: string) {
+async function henrik(path: string, tries = 3): Promise<any> {
   const key = Deno.env.get("HENRIK_API_KEY");
   if (!key) throw new Error("The HenrikDev API key isn't set up yet (Supabase secret HENRIK_API_KEY).");
   const res = await fetch(API + path, { headers: { Authorization: key, Accept: "application/json" }, signal: AbortSignal.timeout(20000) });
   const body = await res.json().catch(() => ({}));
   if (res.status === 404) return { notFound: true, body };
-  if (res.status === 429) throw new Error("Riot stats are busy right now (rate limit). Try again in a few minutes.");
+  if (res.status === 429 || res.status === 503 || res.status === 502) {
+    // rate limit or a hiccup: wait for the window the API asks for (short waits only), then try again
+    const hdr = Number(res.headers.get("retry-after") || res.headers.get("x-ratelimit-reset") || 0);
+    const wait = Math.min(Math.max(hdr > 0 && hdr < 120 ? hdr * 1000 : 4000, 1500), 12000);
+    if (tries > 1) { await new Promise((r) => setTimeout(r, wait)); return henrik(path, tries - 1); }
+    if (res.status === 429) throw new Error("Riot stats are busy right now (rate limit). Try again in a few minutes.");
+  }
   if (!res.ok) throw new Error("Stats service error " + res.status + (body?.errors?.[0]?.message ? ": " + body.errors[0].message : ""));
   return { body };
 }
@@ -468,11 +474,30 @@ async function syncUser(admin: SupabaseClient, userId: string, force = false) {
   if (!force && link.synced_at && Date.now() - new Date(link.synced_at).getTime() < 5 * 60 * 1000) return { linked: true, skipped: true };
   const { data: prof } = await admin.from("profiles").select("team_id").eq("id", userId).maybeSingle();
   // latest games of any mode (catches scrims/customs) + latest competitive games
-  const base = `/valorant/v4/by-puuid/matches/${link.region}/pc/${link.puuid}?size=10`;
-  const [all, comp] = await Promise.all([henrik(base), henrik(base + "&mode=competitive").catch(() => ({ body: { data: [] } } as any))]);
+  let base = `/valorant/v4/by-puuid/matches/${link.region}/pc/${link.puuid}?size=10`;
+  let all = await henrik(base);
+  if (all.notFound && link.riot_name && link.riot_tag) {
+    // the stored account or region may be out of date: look the Riot ID up again and retry once
+    const acc = await henrik(`/valorant/v2/account/${encodeURIComponent(link.riot_name)}/${encodeURIComponent(link.riot_tag)}`);
+    const d = acc.body?.data;
+    if (acc.notFound || !d?.puuid) throw new Error(`Riot couldn't find ${link.riot_name}#${link.riot_tag}. If they changed their Riot ID, link the new one.`);
+    const region = REGIONS.includes(String(d.region || "").toLowerCase()) ? String(d.region).toLowerCase() : link.region;
+    if (d.puuid !== link.puuid || region !== link.region) {
+      await admin.from("riot_links").update({ puuid: d.puuid, region }).eq("user_id", userId);
+      link.puuid = d.puuid; link.region = region;
+      base = `/valorant/v4/by-puuid/matches/${region}/pc/${d.puuid}?size=10`;
+      all = await henrik(base);
+    }
+  }
+  const comp = await henrik(base + "&mode=competitive").catch(() => ({ body: { data: [] } } as any));
   const seen = new Set<string>();
   const matches: any[] = [...(all.notFound ? [] : (all.body?.data || [])), ...((comp as any).notFound ? [] : ((comp as any).body?.data || []))]
     .filter((m) => { const id = m?.metadata?.match_id; if (!id || seen.has(id)) return false; seen.add(id); return true; });
+  // keep the linked Riot ID current (players can rename; the account id stays the same)
+  try {
+    const me = (matches[0]?.players || []).find((p: any) => pidOf(p) === link.puuid);
+    if (me?.name && me?.tag && (me.name !== link.riot_name || me.tag !== link.riot_tag)) await admin.from("riot_links").update({ riot_name: me.name, riot_tag: me.tag }).eq("user_id", userId);
+  } catch (_) { /* cosmetic */ }
   const rows = matches.map((m) => summarise(m, link.puuid)).filter((x) => x && x.match_id).map((x) => ({ ...x, user_id: userId, team_id: prof?.team_id ?? null }));
   if (rows.length) {
     const { error } = await admin.from("riot_matches").upsert(rows, { onConflict: "user_id,match_id" });
@@ -855,12 +880,22 @@ Deno.serve(async (req: Request) => {
       const { data: staff } = await userClient.rpc("is_staff");
       if (staff !== true) return json({ error: "Only team staff can refresh everyone." }, 403);
       const { data: team } = await userClient.rpc("my_team");
-      const { data: members } = await admin.from("profiles").select("id").eq("team_id", team);
+      const { data: members } = await admin.from("profiles").select("id, ign, display_name").eq("team_id", team);
       const ids = (members || []).map((x: any) => x.id);
-      const { data: links } = await admin.from("riot_links").select("user_id").in("user_id", ids.length ? ids : ["00000000-0000-0000-0000-000000000000"]);
+      const { data: links } = await admin.from("riot_links").select("user_id, riot_name, riot_tag").in("user_id", ids.length ? ids : ["00000000-0000-0000-0000-000000000000"]);
+      const name = (id: string) => { const m: any = (members || []).find((x: any) => x.id === id); return m?.ign || m?.display_name || "A player"; };
+      const has = new Set((links || []).map((l: any) => l.user_id));
       let done = 0, failed = 0;
-      for (const l of (links || []).slice(0, 15)) { try { await syncUser(admin, l.user_id, true); done++; } catch { failed++; } }
-      return json({ ok: true, synced: done, failed });
+      const results: any[] = [];
+      // one player at a time with a short gap, so the stats API's rate limit isn't hit
+      for (const l of (links || []).slice(0, 15)) {
+        const rid = l.riot_name ? `${l.riot_name}#${l.riot_tag}` : null;
+        try { const r: any = await syncUser(admin, l.user_id, true); done++; results.push({ name: name(l.user_id), riot_id: rid, ok: true, games: r.new_games || 0 }); }
+        catch (e) { failed++; results.push({ name: name(l.user_id), riot_id: rid, ok: false, error: String((e as Error)?.message || e).slice(0, 160) }); }
+        await new Promise((r) => setTimeout(r, 700));
+      }
+      const not_linked = (members || []).filter((m: any) => !has.has(m.id)).map((m: any) => m.ign || m.display_name || "A player");
+      return json({ ok: true, synced: done, failed, results, not_linked });
     }
     if (action === "scrim_candidates" || action === "import_scrim" || action === "reimport_scrims") {
       const { data: staff } = await userClient.rpc("is_staff");
