@@ -1105,7 +1105,7 @@ PAGES.team = async function (el) {
     const slotIds = new Set(team.slotCoaches.map(p => p.user_id).filter(Boolean));
     const chipCoaches = team.coaches.filter(c => !slotIds.has(c.id));
     const linked = team.players.filter(p => p.rs && p.rs.games).length;
-    body = (isStaff() ? '<div class="row small" style="margin:0 0 10px;gap:10px"><span class="muted">' + linked + ' of ' + team.players.filter(p => p.user_id).length + ' players linked their Riot account. Their rank, K/D, HS%, win % and main agents from recent games show on their card.</span><button class="btn small ghost" id="rsall">Update Riot stats</button></div>' : '') +
+    body = (isStaff() ? '<div class="row small" style="margin:0 0 10px;gap:10px"><span class="muted">' + linked + ' of ' + team.players.filter(p => p.user_id).length + ' players linked their Riot account. Their rank, K/D, HS%, win % and main agents from recent games show on their card.</span><button class="btn small ghost" id="rsall">Update Riot stats</button></div>' + rsSyncReport(S.lastRiotSync) : '') +
       (team.slotCoaches.length ? '<div class="sec-h"><h2>Coaches <span class="muted small">' + team.slotCoaches.length + '</span></h2><span class="small muted">Coaches don\'t count in check-ins or player stats.</span></div><div class="pcards" style="margin-bottom:24px">' + team.slotCoaches.map(p => pcard(p, null)).join('') + '</div>' : '') +
       (chipCoaches.length ? '<div class="small muted" style="margin:4px 0 12px">Coaching staff: ' + chipCoaches.map(c => '<span class="chip">' + avatar(c, 20) + esc(nameOf(c)) + ' <span class="muted">' + esc(staffLabel(c)) + '</span></span>').join(' ') + '</div>' : '') +
       (team.players.length ? ['Active roster', 'Bench'].map(sec => { const list = team.players.filter(p => (sec === 'Bench') === !!p.bench);
@@ -1139,7 +1139,7 @@ PAGES.team = async function (el) {
   const find = k => team.players.concat(team.slotCoaches).find(p => (p.rid ? 'r' + p.rid : 'u' + p.user_id) === k);
   $$('[data-bench]', el).forEach(b => b.onclick = () => { const p = find(b.dataset.bench); setBench(p, !p.bench, render); });
   $$('[data-slot]', el).forEach(b => b.onclick = () => { const [k, st] = b.dataset.slot.split('|'); const p = find(k); if (p) setSlotStatus(p, st, render); });
-  if ($('#rsall', el)) $('#rsall', el).onclick = async () => { const b = $('#rsall', el); b.disabled = true; b.textContent = 'Updating…'; try { const r = await riotCall({ action: 'sync_team' }); toast('Updated ' + r.synced + ' linked player' + (r.synced === 1 ? '' : 's') + (r.failed ? ' · ' + r.failed + ' failed' : '')); S.cache = {}; render(); } catch (err) { toast(err.message); b.disabled = false; b.textContent = 'Update Riot stats'; } };
+  if ($('#rsall', el)) $('#rsall', el).onclick = async () => { const b = $('#rsall', el); b.disabled = true; b.textContent = 'Updating…'; try { const r = await riotCall({ action: 'sync_team' }); toast('Updated ' + r.synced + ' linked player' + (r.synced === 1 ? '' : 's') + (r.failed ? ' · ' + r.failed + ' failed' : '')); S.lastRiotSync = r; S.cache = {}; render(); } catch (err) { toast(err.message); b.disabled = false; b.textContent = 'Update Riot stats'; } };
   $$('[data-kick]', el).forEach(b => b.onclick = () => kickPlayer(find(b.dataset.kick), render));
 };
 
@@ -6110,6 +6110,17 @@ function rsWire(el) {
     catch (err) { st.textContent = err.message; } };
 }
 
+// what happened on the last "Update Riot stats": who updated, who failed and why, who hasn't linked a Riot ID
+function rsSyncReport(r) {
+  if (!r || !Array.isArray(r.results)) return '';
+  const ok = r.results.filter(x => x.ok), bad = r.results.filter(x => !x.ok), nl = r.not_linked || [];
+  const who = x => '<b>' + esc(x.name) + '</b>' + (x.riot_id ? ' <span class="muted">' + esc(x.riot_id) + '</span>' : '');
+  return '<div class="rs-report">' +
+    (ok.length ? '<p class="small">Updated: ' + ok.map(x => who(x) + ' <span class="muted">(' + x.games + ' game' + (x.games === 1 ? '' : 's') + ')</span>').join(', ') + '</p>' : '') +
+    (bad.length ? '<p class="small rs-bad">Couldn\'t update: ' + bad.map(x => who(x) + ': ' + esc(x.error || 'unknown error')).join('; ') + '</p>' : '') +
+    (nl.length ? '<p class="small muted">No Riot ID linked: ' + nl.map(esc).join(', ') + '. They can link it on My stats, or a coach can add it in <a href="#/coach/members">Coach panel → Members</a> with the Riot ID button.</p>' : '') +
+    '</div>';
+}
 // expose pure helpers for tests
 window.__TEAMHUB__ = { vrfMatchId: vrfMatchId, rpAnalyze: rpAnalyze, goalValue: goalValue, tryAvg: tryAvg, compStats: compStats, lineChart: lineChart, teamAnalytics: teamAnalytics, playerAnalytics: playerAnalytics, buildInsights: buildInsights, makePracticePlan: makePracticePlan, metricValue: metricValue, md: md, planImport: planImport, mergeWork: mergeWork, coerce: coerce, compAnalysis: compAnalysis, calcStreak: calcStreak, parseCSV: parseCSV, TABLES: TABLES, normName: normName };
 
