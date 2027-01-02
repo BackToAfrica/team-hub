@@ -5385,21 +5385,23 @@ const RV = { tab: 'replay', round: 0, t: 0, playing: false, speed: 2, names: tru
 PAGES.replays = async function (el) {
   const seg = location.hash.split('/')[2] || '';
   if (seg === 'issues') return replayIssues(el);
+  if (seg === 'scout') return replayScouting(el);
   const id = Number(seg.replace(/\D/g, ''));
   if (id) return replayView(el, id);
-  const { data: rows, error } = await sb.from('replays').select('id,match_id,map,queue,started_at,score,our_team,uploaded_by,title,created_at').order('started_at', { ascending: false }).limit(60);
+  let { data: rows, error } = await sb.from('replays').select('id,match_id,map,queue,started_at,score,our_team,uploaded_by,title,created_at,opponent,kind,source').order('started_at', { ascending: false }).limit(80);
+  if (error && /opponent|kind|source/.test(error.message || '')) ({ data: rows, error } = await sb.from('replays').select('id,match_id,map,queue,started_at,score,our_team,uploaded_by,title,created_at').order('started_at', { ascending: false }).limit(80));
   if (error && /replays/.test(error.message || '')) { el.innerHTML = '<div class="page-h"><div><h1>Match replays</h1></div></div>' + empty('Match replays need a database update. Ask your team owner to apply it.'); return; }
-  const list = rows || [];
-  el.innerHTML = '<div class="page-h"><div><h1>Match replays</h1><p class="muted">Drop in a VALORANT replay file and get a 2D round-by-round replay with first kills, trades, headshot %, clutches and where each player wins and loses their fights.</p></div></div>' + rpNav('list') +
+  const list = (rows || []).filter(r => r.kind !== 'scout');
+  el.innerHTML = '<div class="page-h"><div><h1>Match replays</h1><p class="muted">Scrims and Premier games with 3 or more of the team are added here on their own after each Riot sync. For anything else, drop in the VALORANT replay file.</p></div></div>' + rpNav('list') +
     '<label class="card rp-drop" id="rpdrop"><input type="file" id="rpfile" accept=".vrf" multiple hidden>' +
       '<b>Drop .vrf replay files here, or click to choose</b>' +
       '<span class="small muted">In VALORANT, open Career, pick the match and download its replay. The file is saved in <code>%localappdata%\\VALORANT\\Saved\\Demos</code> <button type="button" class="btn small ghost" id="rpcopy">Copy folder path</button></span>' +
       '<span class="small muted">Only the match ID is read from the file. The file itself isn\'t uploaded, and anyone on the team can add replays.</span>' +
       '<span class="small" id="rpstatus"></span></label>' +
-    (list.length ? '<div class="card"><div class="tablewrap"><table class="rp-list"><thead><tr><th>Map</th><th>Result</th><th>When</th><th>Mode</th><th></th></tr></thead><tbody>' +
+    (list.length ? '<div class="card"><div class="tablewrap"><table class="rp-list"><thead><tr><th>Map</th><th>Opponent</th><th>Result</th><th>When</th><th>Mode</th><th>Added</th><th></th></tr></thead><tbody>' +
       list.map(r => { const sc = String(r.score || '').split('-').map(Number); const res = r.our_team && sc.length === 2 ? (sc[0] > sc[1] ? 'green' : sc[0] < sc[1] ? 'red' : '') : '';
-        return '<tr data-rp="' + r.id + '"><td><a href="#/replays/' + r.id + '"><b>' + esc(r.title || r.map || 'Match') + '</b></a>' + (r.title && r.map ? ' <span class="small muted">' + esc(r.map) + '</span>' : '') + '</td>' +
-          '<td><span class="pill ' + res + '">' + esc(r.score || '–') + '</span>' + (r.our_team ? '' : ' <span class="small muted">pick your side</span>') + '</td><td class="small">' + esc(r.started_at ? fmtWhen(r.started_at) : '') + '</td><td class="small muted">' + esc(r.queue || '') + '</td>' +
+        return '<tr data-rp="' + r.id + '"><td><a href="#/replays/' + r.id + '"><b>' + esc(r.title || r.map || 'Match') + '</b></a>' + (r.title && r.map ? ' <span class="small muted">' + esc(r.map) + '</span>' : '') + '</td><td class="small">' + esc(r.opponent || '') + '</td>' +
+          '<td><span class="pill ' + res + '">' + esc(r.score || '–') + '</span>' + (r.our_team ? '' : ' <span class="small muted">pick your side</span>') + '</td><td class="small">' + esc(r.started_at ? fmtWhen(r.started_at) : '') + '</td><td class="small muted">' + esc(r.queue || '') + '</td><td class="small muted">' + (r.source === 'auto' ? 'Auto (Riot sync)' : 'Uploaded') + '</td>' +
           '<td class="num">' + (r.uploaded_by === S.me.id || isStaff() ? '<button class="btn small ghost danger-t" data-rpdel="' + r.id + '">Delete</button>' : '') + '</td></tr>'; }).join('') +
       '</tbody></table></div></div>' : empty('No replays yet. Add your first one above.'));
   const status = $('#rpstatus', el);
@@ -5429,8 +5431,10 @@ async function replayView(el, id) {
   const cal = (await valMaps())[String(row.map || '').toLowerCase()] || null;
   const D = row.data || {};
   let A = rpAnalyze(D, row.our_team, cal);
-  const { data: notes } = await sb.from('replay_notes').select('*').eq('replay_id', id).order('round').order('ms');
-  const ctx = { el, row, cal, D, notes: notes || [] };
+  const [{ data: notes }, utilRes, oppRes] = await Promise.all([
+    sb.from('replay_notes').select('*').eq('replay_id', id).order('round').order('ms'),
+    sb.from('replay_utils').select('*').eq('replay_id', id), sb.from('replays').select('opponent').limit(200)]);
+  const ctx = { el, row, cal, D, notes: notes || [], utils: (utilRes && !utilRes.error && utilRes.data) || [], utilsOk: !!(utilRes && !utilRes.error), opps: Array.from(new Set(((oppRes && oppRes.data) || []).map(r => r.opponent).filter(Boolean))).sort() };
   if (RV.id !== id) Object.assign(RV, { id, round: 0, t: 0, playing: false, focus: '', dPlayer: '' });
   { const hp = location.hash.split('/'); const rm = /^r(\d+)$/.exec(hp[3] || ''), tm = /^t(\d+)$/.exec(hp[4] || ''), fm = /^p([\w-]+)$/.exec(hp[5] || '');
     if (rm) { Object.assign(RV, { tab: 'replay', round: Number(rm[1]), t: tm ? Number(tm[1]) : 0, playing: false, focus: fm ? fm[1] : RV.focus }); history.replaceState(null, '', '#/replays/' + id); } }
@@ -5442,11 +5446,14 @@ async function replayView(el, id) {
     el.innerHTML = '<p class="small" style="margin:0 0 8px"><a href="#/replays">← All replays</a></p>' +
       '<div class="page-h"><div><h1>' + esc(row.title || D.map || 'Match') + (T ? ' <span class="rp-score ' + (us > them ? 'w' : us < them ? 'l' : '') + '">' + us + '–' + them + '</span>' : ' <span class="rp-score">' + A.teams.map((t, i) => esc(t) + ' ' + sc[i].w).join(' · ') + '</span>') + '</h1>' +
         '<p class="muted">' + esc([D.queue, D.started_at ? fmtWhen(D.started_at) : '', A.R + ' rounds', D.version ? String(D.version).replace(/^release-/, 'Patch ') : ''].filter(Boolean).join(' · ')) + '</p></div>' +
-        '<div class="row" style="gap:8px"><label class="small muted">We were</label><select id="rpside"><option value="">Pick a side</option>' + A.teams.map(t => '<option value="' + esc(t) + '"' + (t === T ? ' selected' : '') + '>' + esc(t) + ' (' + esc((D.players || []).filter(p => p.t === t).map(p => p.n).slice(0, 2).join(', ')) + '…)</option>').join('') + '</select></div></div>' +
+        (row.kind === 'scout' ? '<div class="small"><span class="pill purple">Scouting</span> ' + esc(row.opponent || 'Opponent') + ' played as ' + esc(row.their_team || '?') + '</div></div>' :
+        '<div class="rp-headctl"><div class="row" style="gap:8px"><label class="small muted">We were</label><select id="rpside"><option value="">Pick a side</option>' + A.teams.map(t => '<option value="' + esc(t) + '"' + (t === T ? ' selected' : '') + '>' + esc(t) + ' (' + esc((D.players || []).filter(p => p.t === t).map(p => p.n).slice(0, 2).join(', ')) + '…)</option>').join('') + '</select></div>' +
+        '<div class="row" style="gap:8px"><label class="small muted" for="rpopp">Against</label><input id="rpopp" list="rpopps" maxlength="80" placeholder="Opponent team" value="' + esc(row.opponent || '') + '"' + (row.uploaded_by === S.me.id || isStaff() ? '' : ' disabled') + '><datalist id="rpopps">' + (ctx.opps || []).map(o => '<option value="' + esc(o) + '">').join('') + '</datalist></div></div></div>') +
       '<nav class="tabs rp-tabs">' + [['replay', '2D replay'], ['players', 'Player stats'], ['duels', 'Duels & angles'], ['rounds', 'Rounds & economy']].map(([k, l]) => '<a href="#" data-rvt="' + k + '"' + (RV.tab === k ? ' class="active"' : '') + '>' + l + '</a>').join('') + '</nav>' +
       '<div id="rvbody"></div>';
     $$('[data-rvt]', el).forEach(a => a.onclick = e => { e.preventDefault(); RV.tab = a.dataset.rvt; RV.playing = false; draw(); });
-    $('#rpside', el).onchange = async e => { row.our_team = e.target.value || null; if (row.uploaded_by === S.me.id || isStaff()) await sb.from('replays').update({ our_team: row.our_team }).eq('id', row.id); draw(); };
+    if ($('#rpopp', el)) $('#rpopp', el).onchange = async e => { row.opponent = e.target.value.trim() || null; const { error: oe } = await sb.from('replays').update({ opponent: row.opponent }).eq('id', row.id); toast(oe ? oe.message : 'Saved. This replay now counts for scouting ' + (row.opponent || '') + '.'); };
+    if ($('#rpside', el)) $('#rpside', el).onchange = async e => { row.our_team = e.target.value || null; if (row.uploaded_by === S.me.id || isStaff()) await sb.from('replays').update({ our_team: row.our_team }).eq('id', row.id); draw(); };
     const body = $('#rvbody', el);
     if (RV.tab === 'players') rpPlayersTab(body, A);
     else if (RV.tab === 'duels') rpDuelsTab(body, A, ctx);
@@ -5602,8 +5609,13 @@ function rpViewerTab(box, A, ctx) {
         '<label class="small row" style="gap:4px"><input type="checkbox" id="rpnames"' + (RV.names ? ' checked' : '') + '> Names</label>' +
         '<select id="rpvis" title="Vision cones: where each player is looking">' + [['cone', 'Vision cones'], ['fov', 'Full field of view'], ['off', 'No vision cones']].map(([v, l]) => '<option value="' + v + '"' + (RV.vis === v ? ' selected' : '') + '>' + l + '</option>').join('') + '</select>' +
         (ctx.cal && ctx.cal.callouts ? '<label class="small row" style="gap:4px"><input type="checkbox" id="rpcalls"' + (RV.calls ? ' checked' : '') + '> Callouts</label>' : '') + '</div>' +
+      (ctx.utilsOk && ctx.cal ? '<div class="rp-utilbar"><span class="small muted">Mark utility at the current time:</span>' +
+        Object.entries(RP_UTIL).map(([k, u]) => '<button type="button" class="btn small ghost" data-umode="' + k + '">' + u.label + '</button>').join('') +
+        '<select id="rpuside" title="Whose utility">' + (A.our ? [['us', 'Ours'], ['them', 'Theirs']] : A.teams.map(t => [t, t])).map(([v, l]) => '<option value="' + esc(v) + '">' + esc(l) + '</option>').join('') + '</select>' +
+        '<select id="rpudur" title="How long it lasts"><option value="">Usual length</option>' + [2, 3, 5, 7, 10, 15, 20].map(s => '<option value="' + s * 1000 + '">' + s + ' s</option>').join('') + '</select>' +
+        '<span class="small" id="rpustat"></span><div id="rpulist" class="rp-ulist"></div></div>' : '') +
       '<p class="small error" id="rpnomap" style="margin:8px 0 0"' + (ctx.cal ? ' hidden' : '') + '>The map picture couldn\'t load (valorant-api.com didn\'t answer), so players are drawn on a blank square. Reload to try again.</p>' +
-      '<p class="small muted" style="margin:8px 0 0">Positions and view directions are exact at every kill, plant and defuse; in between they\'re drawn in a straight line, so treat paths as a guide.' + (A.face ? ' Riot only records where players are and where they look at each kill, plant and defuse. Cones appear only around those moments; a faded, dashed player is between recorded moments, so their spot is an estimate. A dashed cone marks where someone died and the way they were looking just before. Utility (smokes, flashes, walls) isn\'t in Riot\'s match data, so it can\'t be shown.' : ' View directions aren\'t available for this match.') + '</p></div>' +
+      '<p class="small muted" style="margin:8px 0 0">Positions and view directions are exact at every kill, plant and defuse; in between they\'re drawn in a straight line, so treat paths as a guide.' + (A.face ? ' Riot only records where players are and where they look at each kill, plant and defuse. Cones appear only around those moments; a faded, dashed player is between recorded moments, so their spot is an estimate. A dashed cone marks where someone died and the way they were looking just before. Utility (smokes, flashes, walls) isn\'t in Riot\'s match data, so it only shows when someone marks it with the buttons above.' : ' View directions aren\'t available for this match.') + '</p></div>' +
     '<div class="rp-side"><div class="card"><h3 style="margin:0 0 6px" id="rptitle"></h3><div id="rpfeed" class="rp-feed"></div></div><div class="card" id="rploads"></div><div class="card" id="rpnotes"></div></div></div>';
   const svg = $('#rpsvg', box);
   let tk = rpTracks(A, RV.round);
@@ -5619,6 +5631,7 @@ function rpViewerTab(box, A, ctx) {
   const coneD = (f) => { const R = (RV.vis === 'fov' ? 150 : 210) * (f || 1), h = (RV.vis === 'fov' ? 51.5 : 22) * Math.PI / 180;
     return 'M0 0 L' + (R * Math.cos(h)).toFixed(1) + ' ' + (-R * Math.sin(h)).toFixed(1) + ' A' + R + ' ' + R + ' 0 0 1 ' + (R * Math.cos(h)).toFixed(1) + ' ' + (R * Math.sin(h)).toFixed(1) + ' Z'; };
   const coneR = () => RV.vis === 'fov' ? 150 : 210;
+  const gUtil = mk('g', { class: 'rp-utils' });
   const gCalls = mk('g', { class: 'rp-calls' }); gCalls.innerHTML = ctx.cal ? calloutLabelsSvg(ctx.cal, tf) : ''; gCalls.setAttribute('display', RV.calls ? '' : 'none');
   const gCones = mk('g', { class: 'rp-cones' }), gSpike = mk('g', {}), gLines = mk('g', {}), gDead = mk('g', {}), gLive = mk('g', {});
   const nodes = new Map();
@@ -5643,7 +5656,8 @@ function rpViewerTab(box, A, ctx) {
   const pctOf = t => ((t - tk.start) / span * 100).toFixed(2) + '%';
   $('#rpticks', box).innerHTML = tk.ks.map(k => '<i class="' + col(A.tOf(k.k)) + '" style="left:' + pctOf(k.t) + '" title="' + esc(rpName(A, k.k) + ' → ' + rpName(A, k.v)) + '"></i>').join('') +
     (tk.r.pl ? '<i class="spk" style="left:' + pctOf(tk.r.pl.t) + '" title="Spike planted"></i>' : '') + (tk.r.df ? '<i class="spk" style="left:' + pctOf(tk.r.df.t) + '" title="Defused"></i>' : '') +
-    ctx.notes.filter(n => n.round === RV.round).map(n => '<i class="nt" style="left:' + pctOf(n.ms) + '" title="' + esc(n.body) + '"></i>').join('');
+    ctx.notes.filter(n => n.round === RV.round).map(n => '<i class="nt" style="left:' + pctOf(n.ms) + '" title="' + esc(n.body) + '"></i>').join('') +
+    ctx.utils.filter(u => u.round === RV.round).map(u => '<i class="ut" style="left:' + pctOf(u.ms) + '" title="' + esc(RP_UTIL[u.kind].label) + '"></i>').join('');
   $('#rptitle', box).innerHTML = 'Round ' + (RV.round + 1) + ' <span class="pill ' + (T ? (info.w === T ? 'green' : 'red') : '') + '">' + (T ? (info.w === T ? 'Won' : 'Lost') : esc(info.w) + ' won') + '</span> <span class="small muted">' + (T ? (info.atk === T ? 'We attack' : 'We defend') : esc(info.atk) + ' attack') + '</span>';
   $('#rpfeed', box).innerHTML = (tk.ks.length ? tk.ks.map((k, j) => '<button class="rp-kill ' + col(A.tOf(k.k)) + '" data-kt="' + k.t + '" data-kj="' + j + '"><span class="muted">' + fmtMs(k.t) + '</span> ' + rpAgentImg(A.P.get(k.k), 18) + '<b>' + esc(rpName(A, k.k)) + '</b> <span class="muted">' + esc(k.w || '') + '</span> ' + rpAgentImg(A.P.get(k.v), 18) + esc(rpName(A, k.v)) +
       (k._fb ? ' <span class="rp-tag">First blood</span>' : '') + (k._trade ? ' <span class="rp-tag">Trade</span>' : '') + '</button>').join('') : '<p class="small muted">No kills this round.</p>') +
@@ -5654,6 +5668,7 @@ function rpViewerTab(box, A, ctx) {
   $('#rploads', box).innerHTML = '<h3 style="margin:0 0 6px">Loadouts <span class="small muted">' + A.teams.map(t => esc(rpTeamLabel(A, t)) + ' ' + esc(info.buyType[t]) + ' (' + Math.round(info.buy[t] / 100) / 10 + 'k)').join(' · ') + '</span></h3>' +
     (ps.length ? '<div class="rp-loads">' + ps.map(x => '<div class="' + col(A.tOf(x.id)) + '">' + rpAgentImg(A.P.get(x.id), 18) + '<b>' + esc(rpName(A, x.id)) + '</b><span class="small muted">' + esc([x.wp, x.ar].filter(Boolean).join(' · ') || '–') + '</span><span class="small num">' + (x.lv || 0).toLocaleString() + '</span></div>').join('') + '</div>' : '<p class="small muted">No loadout data.</p>');
   rpNotesBox($('#rpnotes', box), A, ctx, () => RV.t, t => { RV.t = t; frame(true); });
+  if ($('#rpulist', box)) rpWireUtil(box, svg, A, ctx, () => RV.t, () => rpViewerTab(box, A, ctx));
   // drawing
   const hud = $('#rphud', box), clock = $('#rpclock', box), scrub = $('#rpscrub', box);
   const dirOf = (x, y, rad) => { const fr = A.face ? A.face(rad) : rad; const a = tf(x, y), b = tf(x + Math.cos(fr) * 100, y + Math.sin(fr) * 100); return Math.atan2(b[1] - a[1], b[0] - a[0]) * 180 / Math.PI; };
@@ -5696,6 +5711,7 @@ function rpViewerTab(box, A, ctx) {
     clock.textContent = fmtMs(t);
     if (!fromUser || document.activeElement !== scrub) scrub.value = Math.round((t - tk.start) / span * 1000);
     $$('.rp-kill', box).forEach(b => b.classList.toggle('now', Number(b.dataset.kt) <= t && t - Number(b.dataset.kt) < 2500));
+    gUtil.innerHTML = rpUtilSvg(ctx.utils.filter(u => u.round === RV.round && t >= u.ms && t <= u.ms + u.dur), tf, t, A);
   }
   let lastTs = null;
   const loop = ts => {
@@ -5725,7 +5741,8 @@ function rpNotesBox(box, A, ctx, now, jump) {
     '<form id="rpnf" class="rp-nf"><select name="kind">' + Object.entries(VNOTE_KINDS).map(([k, v]) => '<option value="' + k + '">' + esc(v[1]) + '</option>').join('') + '</select>' +
       '<input name="body" maxlength="1000" placeholder="What should we see here?" class="grow" required><button class="btn small">Add at <span id="rpnat">' + fmtMs(now()) + '</span></button></form>' +
     (mine.length ? mine.map(n => '<div class="rp-note"><button class="linkish" data-nt="' + n.ms + '">' + VNOTE_KINDS[n.kind][0] + ' ' + fmtMs(n.ms) + '</button> <span>' + esc(n.body) + '</span>' +
-      (n.user_id === S.me.id || isStaff() ? ' <button class="linkish small muted" data-ndel="' + n.id + '">Delete</button>' : '') + '</div>').join('') : '<p class="small muted" style="margin:6px 0 0">No notes on this round yet. Pause where something happens and add one.</p>') +
+      (isStaff() ? ' <button class="linkish small" data-nwo="' + n.id + '">To Work on</button>' : '') +
+      (n.user_id === S.me.id || isStaff() ? ' <button class="linkish small muted" data-ndel="' + n.id + '">Delete</button>' : '') + '<div class="rp-wohost" data-wohost="' + n.id + '"></div></div>').join('') : '<p class="small muted" style="margin:6px 0 0">No notes on this round yet. Pause where something happens and add one.</p>') +
     (all.length > mine.length ? '<p class="small muted" style="margin:8px 0 0">Other rounds with notes: ' + Array.from(new Set(all.filter(n => n.round !== RV.round).map(n => n.round))).sort((a, b) => a - b).map(r => '<button class="linkish" data-nr="' + r + '">R' + (r + 1) + '</button>').join(' ') + '</p>' : '');
   const at = $('#rpnat', box); const iv = setInterval(() => { if (!document.body.contains(at)) return clearInterval(iv); at.textContent = fmtMs(now()); }, 400);
   $('#rpnf', box).onsubmit = async e => { e.preventDefault(); const f = e.target;
@@ -5735,12 +5752,14 @@ function rpNotesBox(box, A, ctx, now, jump) {
     ctx.notes.push(data || Object.assign({ id: Date.now(), user_id: S.me.id }, row)); ctx.notes.sort((a, b) => a.round - b.round || a.ms - b.ms);
     toast('Note added'); rpNotesBox(box, A, ctx, now, jump); };
   $$('[data-nt]', box).forEach(b => b.onclick = () => jump(Number(b.dataset.nt)));
+  $$('[data-nwo]', box).forEach(b => b.onclick = () => { const n = ctx.notes.find(x => String(x.id) === b.dataset.nwo); if (!n) return;
+    rpWorkOnForm($('[data-wohost="' + n.id + '"]', box), { issue: n.body, area: 'Positioning', source: 'Replay: ' + (ctx.row.title || ctx.row.map || 'match') + ' R' + (n.round + 1) + ' ' + fmtMs(n.ms), watch: rpAbsLink('#/replays/' + ctx.row.id + '/r' + n.round + '/t' + Math.max(0, n.ms - 3000)), guess: '' }); });
   $$('[data-nr]', box).forEach(b => b.onclick = () => { RV.round = Number(b.dataset.nr); RV.t = 0; const host = box.closest('#rvbody'); if (host) rpViewerTab(host, A, ctx); });
   $$('[data-ndel]', box).forEach(b => b.onclick = async () => { const nid = Number(b.dataset.ndel); const { error } = await sb.from('replay_notes').delete().eq('id', nid); if (error) { toast(error.message); return; } ctx.notes = ctx.notes.filter(n => n.id !== nid); rpNotesBox(box, A, ctx, now, jump); });
 }
 
 // ---- Player issues: every replay added up per player, compared with everyone else in those matches
-const rpNav = cur => '<nav class="tabs rp-tabs">' + [['list', 'Replays', '#/replays'], ['issues', 'Player issues', '#/replays/issues']].map(([k, l, h]) => '<a href="' + h + '"' + (cur === k ? ' class="active"' : '') + '>' + l + '</a>').join('') + '</nav>';
+const rpNav = cur => '<nav class="tabs rp-tabs">' + [['list', 'Replays', '#/replays'], ['issues', 'Player issues', '#/replays/issues'], ['scout', 'Scouting', '#/replays/scout']].map(([k, l, h]) => '<a href="' + h + '"' + (cur === k ? ' class="active"' : '') + '>' + l + '</a>').join('') + '</nav>';
 const RI = { player: '', map: '', last: 0 };
 const rpBlankAgg = () => ({ matches: 0, rounds: 0, k: 0, d: 0, a: 0, s: 0, fk: 0, fd: 0, tfd: 0, trd: 0, early: 0, dmg: 0, hs: 0, bs: 0, ls: 0, kast: 0, cla: 0, clw: 0, away: 0, faced: 0, util: 0, dw: 0, dl: 0,
   reg: {}, rng: { Close: { w: 0, l: 0 }, Mid: { w: 0, l: 0 }, Long: { w: 0, l: 0 } }, side: { A: { w: 0, l: 0 }, D: { w: 0, l: 0 } }, agents: {}, ev: { fd: [], tfd: [], untraded: [], away: [], early: [], lost: [] }, games: [] });
@@ -5860,14 +5879,14 @@ async function replayIssues(el) {
           '<td class="num">' + (f.filter(x => x.kind === 'issue').length ? '<span class="pill red">' + f.filter(x => x.kind === 'issue').length + ' issue' + (f.filter(x => x.kind === 'issue').length > 1 ? 's' : '') + '</span>' : '') + '</td></tr>'; }).join('') +
       '<tr class="rp-lobby"><td class="muted">Everyone in these matches</td><td></td><td class="num muted">' + lobby.rounds + '</td><td class="num muted">' + (lobby.k / Math.max(1, lobby.d)).toFixed(2) + '</td><td class="num muted">' + Math.round(lobby.dmg / Math.max(1, lobby.rounds)) + '</td>' +
         keyM.map(m => '<td class="num muted">' + (m.den(lobby) ? pct(m.num(lobby) / m.den(lobby)) : '–') + '</td>').join('') + '<td></td></tr>' +
-      '</tbody></table></div><p class="small muted" style="margin:8px 0 0">Red and green mark stats that are clearly worse or better than everyone else in these matches. Pick a player to see the rounds behind each flag.</p></div>';
+      '</tbody></table></div><p class="small muted" style="margin:8px 0 0">Red and green mark stats that are clearly worse or better than everyone else in these matches. Pick a player to see the rounds behind each flag.</p></div>' + (games.length ? rpTeamRecord(games) : '');
   } else {
     const p = players.get(RI.player), f = rpFindings(p, lobby);
     const issues = f.filter(x => x.kind === 'issue'), strengths = f.filter(x => x.kind === 'strength');
     const card = x => '<div class="rp-find ' + x.kind + '"><div class="rp-find-h"><b>' + esc(x.label) + '</b><span class="small">' +
         (x.raw ? Math.round(x.val) + ' · everyone ' + Math.round(x.base) : pct(x.val) + (x.rec ? ' (' + x.rec + ')' : ' (' + x.x + ' of ' + x.n + ' ' + esc(x.unit) + ')') + ' · everyone ' + pct(x.base)) + '</span></div>' +
         '<div class="rp-bars"><span class="rp-me" style="width:' + Math.min(100, (x.raw ? x.val / Math.max(x.val, x.base) : x.val) * 100).toFixed(1) + '%"></span><span class="rp-base" style="left:' + Math.min(100, (x.raw ? x.base / Math.max(x.val, x.base) : x.base) * 100).toFixed(1) + '%"></span></div>' +
-        (x.ev && x.ev.length ? rpEvidence(x.ev, p.id) : '') + '</div>';
+        (x.ev && x.ev.length ? rpEvidence(x.ev, p.id) : '') + (x.kind === 'issue' && isStaff() ? '<button class="linkish small" data-iwo="' + esc(x.label) + '">To Work on</button><div class="rp-wohost" data-iwohost="' + esc(x.label) + '"></div>' : '') + '</div>';
     const regRows = Object.entries(p.reg).filter(([, q]) => q.w + q.l >= 2).sort((a, b) => (b[1].w + b[1].l) - (a[1].w + a[1].l));
     const k = (v, l) => kpi(v, l);
     body = '<div class="card"><div class="mini-kpis rp-kpis">' + k(p.matches, 'Replays') + k(p.rounds, 'Rounds') + k((p.k / Math.max(1, p.d)).toFixed(2), 'K/D') + k(Math.round(p.s / Math.max(1, p.rounds)), 'ACS') +
@@ -5880,7 +5899,7 @@ async function replayIssues(el) {
             '<td>' + (q.l ? '<details><summary class="small">Deaths here</summary>' + rpEvidence(p.ev.lost.filter(e => e.reg === reg), p.id) + '</details>' : '') + '</td></tr>'; }).join('') + '</tbody></table></div></div>' : '') +
       '<div class="card"><h3 style="margin:0 0 8px">Replay by replay</h3><div class="tablewrap"><table><thead><tr><th>Replay</th><th>Agent</th><th>Result</th><th class="num">K/D/A</th><th class="num">ACS</th><th class="num">ADR</th><th class="num">HS %</th><th class="num">FK–FD</th><th class="num">Deaths traded</th></tr></thead><tbody>' +
         p.games.map(g => '<tr><td><a href="#/replays/' + g.id + '">' + esc(g.label) + '</a></td><td>' + esc(g.agent) + '</td><td><span class="pill ' + (g.won ? 'green' : 'red') + '">' + esc(g.res) + '</span></td><td class="num">' + g.k + '/' + g.d + '/' + g.a + '</td><td class="num">' + g.acs + '</td><td class="num">' + g.adr + '</td><td class="num">' + (g.shots ? pct(g.hs / g.shots) : '–') + '</td><td class="num">' + g.fk + '–' + g.fd + '</td><td class="num">' + g.trd + '/' + g.d + '</td></tr>').join('') + '</tbody></table></div></div>' +
-      '<p class="small muted">"Everyone" means all ten players in the same replays. Trades use a 3-second window. Facing away means the player\'s last known view (up to 2.5 s before dying) pointed more than 70° away from the killer.</p>';
+      '<span hidden id="riwire"></span><p class="small muted">"Everyone" means all ten players in the same replays. Trades use a 3-second window. Facing away means the player\'s last known view (up to 2.5 s before dying) pointed more than 70° away from the killer.</p>';
   }
   el.innerHTML = head + ctl + body;
   const re = () => replayIssues(el);
@@ -5888,6 +5907,207 @@ async function replayIssues(el) {
   $('#rim', el).onchange = e => { RI.map = e.target.value; re(); };
   $('#ril', el).onchange = e => { RI.last = Number(e.target.value); re(); };
   $$('a[data-rip]', el).forEach(a2 => a2.onclick = e => { e.preventDefault(); RI.player = a2.dataset.rip; re(); });
+  if (RI.player && players.has(RI.player)) { const p = players.get(RI.player), f = rpFindings(p, lobby);
+    $$('[data-iwo]', el).forEach(b => b.onclick = () => { const x = f.find(q => q.label === b.dataset.iwo); if (!x) return; const e0 = (x.ev || [])[0];
+      const num = x.raw ? Math.round(x.val) + ' (everyone ' + Math.round(x.base) + ')' : Math.round(x.val * 100) + '%' + (x.rec ? ' (' + x.rec + ')' : ' (' + x.x + ' of ' + x.n + ' ' + x.unit + ')') + ', everyone ' + Math.round(x.base * 100) + '%';
+      const areaOf = l => /first|opening/i.test(l) ? 'Opening duels' : /traded/i.test(l) ? 'Trades' : /facing away|position|at |range/i.test(l) ? 'Positioning' : /headshot|damage/i.test(l) ? 'Aim / mechanics' : 'Positioning';
+      rpWorkOnForm($('[data-iwohost="' + b.dataset.iwo.replace(/"/g, '\\"') + '"]', el), { issue: x.label + ': ' + num + ' across ' + p.matches + ' replay' + (p.matches === 1 ? '' : 's') + '.', area: areaOf(x.label), source: 'Replays: player issues',
+        watch: e0 ? rpAbsLink('#/replays/' + e0.id + '/r' + e0.r + '/t' + Math.max(0, e0.t - 4000) + '/p' + p.id) : rpAbsLink('#/replays/issues'), guess: p.name }); }); }
+}
+
+// ---- Utility marked by hand (Riot's match data has no smokes, flashes, mollies or walls)
+const RP_UTIL = {
+  smoke: { label: 'Smoke', dur: 15000, r: 450 },
+  molly: { label: 'Molly', dur: 7000, r: 330 },
+  flash: { label: 'Flash', dur: 2000, r: 220 },
+  wall: { label: 'Wall', dur: 15000 },
+  other: { label: 'Other', dur: 5000, r: 250 },
+};
+function rpUtilSide(u, A) { return A.our ? (u.side === 'them' ? 'them' : 'us') : (/red/i.test(u.side || '') ? 'them' : 'blue'); }
+function rpUtilSvg(list, tf, t, A) {
+  const rad = (x, y, r) => { const a = tf(x, y), b = tf(x + r, y); return Math.hypot(b[0] - a[0], b[1] - a[1]); };
+  return list.map(u => {
+    const k = RP_UTIL[u.kind] || RP_UTIL.other, left = u.ms + u.dur - t, op = Math.max(0.25, Math.min(1, left / 1500)).toFixed(2), side = rpUtilSide(u, A);
+    const [cx, cy] = tf(u.x, u.y);
+    if (u.kind === 'wall' && u.x2 != null) { const [x2, y2] = tf(u.x2, u.y2); return '<g class="rp-u wall ' + side + '" opacity="' + op + '"><line x1="' + cx.toFixed(1) + '" y1="' + cy.toFixed(1) + '" x2="' + x2.toFixed(1) + '" y2="' + y2.toFixed(1) + '"/></g>'; }
+    const r = rad(u.x, u.y, k.r);
+    return '<g class="rp-u ' + u.kind + ' ' + side + '" opacity="' + op + '"><circle cx="' + cx.toFixed(1) + '" cy="' + cy.toFixed(1) + '" r="' + r.toFixed(1) + '"/>' +
+      (u.label ? '<text x="' + cx.toFixed(1) + '" y="' + (cy + 5).toFixed(1) + '" text-anchor="middle">' + esc(u.label) + '</text>' : '') + '</g>';
+  }).join('');
+}
+function rpWireUtil(box, svg, A, ctx, now, redraw) {
+  const cal = ctx.cal; let mode = null, first = null;
+  const stat = $('#rpustat', box), list = $('#rpulist', box);
+  const toGame = (u, v) => [(v / 1000 - cal.yScalarToAdd) / cal.yMultiplier, (u / 1000 - cal.xScalarToAdd) / cal.xMultiplier];
+  const mine = ctx.utils.filter(u => u.round === RV.round).sort((a, b) => a.ms - b.ms);
+  list.innerHTML = mine.length ? mine.map(u => '<span class="rp-uchip ' + rpUtilSide(u, A) + '"><button class="linkish" data-ujump="' + u.ms + '">' + esc((RP_UTIL[u.kind] || RP_UTIL.other).label) + ' ' + fmtMs(u.ms) + '</button>' +
+    (u.user_id === S.me.id || isStaff() ? ' <button class="linkish small muted" data-udel="' + u.id + '" title="Remove">✕</button>' : '') + '</span>').join('') : '';
+  const setMode = m => { mode = m; first = null; $$('[data-umode]', box).forEach(b => b.classList.toggle('on', b.dataset.umode === m)); svg.classList.toggle('placing', !!m);
+    stat.textContent = m ? (m === 'wall' ? 'Click where the wall starts, then where it ends.' : 'Click the map where the ' + RP_UTIL[m].label.toLowerCase() + ' landed.') + ' Esc cancels.' : ''; };
+  $$('[data-umode]', box).forEach(b => b.onclick = () => setMode(mode === b.dataset.umode ? null : b.dataset.umode));
+  document.addEventListener('keydown', function esc1(e) { if (!document.body.contains(svg)) return document.removeEventListener('keydown', esc1); if (e.key === 'Escape') setMode(null); });
+  svg.addEventListener('click', async e => {
+    if (!mode) return;
+    const rc = svg.getBoundingClientRect(), u = (e.clientX - rc.left) / rc.width * 1000, v = (e.clientY - rc.top) / rc.height * 1000;
+    const [gx, gy] = toGame(u, v);
+    if (mode === 'wall' && !first) { first = [gx, gy]; stat.textContent = 'Now click where the wall ends.'; return; }
+    const kind = mode, dur = Number($('#rpudur', box).value) || RP_UTIL[kind].dur;
+    const row = { replay_id: ctx.row.id, team_id: S.me.team_id, round: RV.round, ms: Math.round(now()), kind, dur, side: $('#rpuside', box).value || null,
+      x: first ? first[0] : gx, y: first ? first[1] : gy, x2: first ? gx : null, y2: first ? gy : null };
+    setMode(null);
+    const { data, error } = await sb.from('replay_utils').insert([row]).select('*').single();
+    if (error) { toast(error.message); return; }
+    ctx.utils.push(data || Object.assign({ id: Date.now(), user_id: S.me.id }, row));
+    toast(RP_UTIL[kind].label + ' marked at ' + fmtMs(row.ms)); redraw();
+  });
+  $$('[data-ujump]', list).forEach(b => b.onclick = () => { RV.t = Number(b.dataset.ujump); redraw(); });
+  $$('[data-udel]', list).forEach(b => b.onclick = async () => { const id = Number(b.dataset.udel); const { error } = await sb.from('replay_utils').delete().eq('id', id); if (error) { toast(error.message); return; } ctx.utils = ctx.utils.filter(u => u.id !== id); redraw(); });
+}
+
+// ---- Send something from a replay to a player's Work-on list (staff only: Work-on items are staff-owned)
+const RP_AREAS = ['Opening duels', 'Trades', 'Positioning', 'Utility', 'Retakes', 'Post-plant', 'Defense setups', 'Rotations', 'Economy', 'Aim / mechanics', 'Comms', 'Executes', 'Mid-round calls'];
+async function rpWorkOnForm(host, o) {
+  // o: { issue, watch, source, guess (name or riot id), area }
+  const { players } = await teamPlayers();
+  const g = String(o.guess || '').toLowerCase();
+  const match = players.find(p => (p.riot_id && String(p.riot_id).toLowerCase() === g) || (p.ign && String(p.ign).toLowerCase() === g.split('#')[0]) || (p.name && String(p.name).toLowerCase() === g.split('#')[0]));
+  host.innerHTML = '<form class="rp-wo"><select name="player"><option value="Team">Whole team</option>' + players.map(p => '<option' + (match && match.key === p.key ? ' selected' : '') + '>' + esc(p.ign || p.name) + '</option>').join('') + '</select>' +
+    '<select name="area">' + RP_AREAS.map(x => '<option' + (x === o.area ? ' selected' : '') + '>' + x + '</option>').join('') + '</select>' +
+    '<select name="priority"><option>High</option><option selected>Medium</option><option>Low</option></select>' +
+    '<textarea name="issue" rows="2" maxlength="600">' + esc(o.issue) + '</textarea><div class="row" style="gap:6px"><button class="btn small">Add to Work on</button><button type="button" class="btn small ghost" data-wocancel>Cancel</button></div></form>';
+  $('[data-wocancel]', host).onclick = () => { host.innerHTML = ''; };
+  $('form', host).onsubmit = async e => { e.preventDefault(); const f = e.target;
+    const row = { date: new Date().toISOString().slice(0, 10), source: o.source, area: f.area.value, player: f.player.value, issue: f.issue.value.trim(), priority: f.priority.value, status: 'Open', watch: o.watch, approved: true };
+    const { error } = await sb.from('work_on').insert([row]);
+    if (error) { toast(error.message); return; }
+    Object.keys(S.cache).forEach(k => { if (k.startsWith('work_on')) delete S.cache[k]; });
+    host.innerHTML = '<p class="small">Added to ' + esc(row.player === 'Team' ? 'the whole team\'s' : row.player + '\'s') + ' Work on list. <a href="#/workon">Open Work on</a></p>'; };
+}
+const rpAbsLink = h => location.origin + location.pathname + h;
+
+// ---- Team record across replays: economy and round situations, ours next to the opponents'
+function rpTeamRecord(games) {
+  const rows = [
+    ['Pistol rounds', r => r.i === 0 || r.i === 12],
+    ['Round after winning the pistol', (r, A, T) => (r.i === 1 || r.i === 13) && A.info[r.i - 1] && A.info[r.i - 1].w === T],
+    ['Round after losing the pistol', (r, A, T) => (r.i === 1 || r.i === 13) && A.info[r.i - 1] && A.info[r.i - 1].w !== T],
+    ['Full buy against a full buy', (r, A, T, O) => r.buyType[T] === 'Full buy' && r.buyType[O] === 'Full buy'],
+    ['Full buy against an eco (anti-eco)', (r, A, T, O) => r.buyType[T] === 'Full buy' && r.buyType[O] === 'Eco'],
+    ['Half buy / force', (r, A, T) => r.buyType[T] === 'Half buy'],
+    ['Eco', (r, A, T) => r.buyType[T] === 'Eco'],
+    ['After getting first blood', (r, A, T) => r.fbTeam === T],
+    ['After giving up first blood', (r, A, T) => r.fbTeam && r.fbTeam !== T],
+    ['After planting (post-plant)', (r, A, T) => r.plant && r.plant.by && A.tOf(r.plant.by) === T],
+    ['When they planted (retake)', (r, A, T) => r.plant && r.plant.by && A.tOf(r.plant.by) !== T],
+    ['Attack rounds', (r, A, T) => r.atk === T],
+    ['Defense rounds', (r, A, T) => r.atk !== T],
+  ];
+  const acc = rows.map(() => ({ us: [0, 0], them: [0, 0], ev: [] }));
+  games.forEach(({ r: rep, A }) => {
+    const T = A.our, O = A.other(T);
+    A.info.forEach(ri => rows.forEach(([, f], k) => {
+      if (f(ri, A, T, O)) { acc[k].us[1]++; if (ri.w === T) acc[k].us[0]++; else acc[k].ev.push({ id: rep.id, r: ri.i, label: (rep.map || '') + ' ' + (rep.started_at ? fmtDate(rep.started_at) : '') }); }
+      if (f(ri, A, O, T)) { acc[k].them[1]++; if (ri.w === O) acc[k].them[0]++; }
+    }));
+  });
+  const pct = ([w, n]) => n ? Math.round(100 * w / n) + '%' : '–';
+  return '<div class="card"><h3 style="margin:0 0 4px">Team record across these replays</h3><p class="small muted" style="margin:0 0 8px">How rounds went in each situation, next to the opponents\' record in the same situation. Lost rounds link to the replay.</p><div class="tablewrap"><table class="rp-trec"><thead><tr><th>Situation</th><th class="num">Us</th><th class="num">Won</th><th class="num">Opponents</th><th></th></tr></thead><tbody>' +
+    rows.map(([label], k) => { const a = acc[k], us = a.us[1] ? a.us[0] / a.us[1] : null, th = a.them[1] ? a.them[0] / a.them[1] : null;
+      const cls = us != null && th != null && a.us[1] >= 5 ? (us - th >= 0.15 ? 'rp-good' : th - us >= 0.15 ? 'rp-bad' : '') : '';
+      const groups = new Map(); a.ev.forEach(e => { if (!groups.has(e.id)) groups.set(e.id, { label: e.label, rs: [] }); groups.get(e.id).rs.push(e.r); });
+      return '<tr><td>' + label + '</td><td class="num">' + a.us[0] + '/' + a.us[1] + '</td><td class="num ' + cls + '">' + pct(a.us) + '</td><td class="num muted">' + pct(a.them) + ' <span class="small">(' + a.them[0] + '/' + a.them[1] + ')</span></td>' +
+        '<td>' + (a.ev.length ? '<details><summary class="small">Lost rounds</summary>' + Array.from(groups.entries()).map(([id, g]) => '<div class="rp-evg"><span class="small muted">' + esc(g.label) + '</span>' + g.rs.map(ri => '<a class="rp-evc" href="#/replays/' + id + '/r' + ri + '/t0">R' + (ri + 1) + '</a>').join('') + '</div>').join('') + '</details>' : '') + '</td></tr>'; }).join('') +
+    '</tbody></table></div></div>';
+}
+
+// ---- Scouting: everything we have on one opponent, from replays against them and their own games
+const RS = { opp: '', map: '', side: 'D' };
+async function replayScouting(el) {
+  const head = '<div class="page-h"><div><h1>Match replays</h1><p class="muted">Pick an opponent to see their habits from every replay tagged with their name: our games against them, plus their own games pulled from their Riot IDs.</p></div></div>' + rpNav('scout');
+  el.innerHTML = head + '<p class="muted">Loading…</p>';
+  const [res, maps] = await Promise.all([sb.from('replays').select('id,map,started_at,score,our_team,opponent,kind,their_team,data').order('started_at', { ascending: false }).limit(80), valMaps()]);
+  if (res.error) { el.innerHTML = head + empty(/opponent|kind/.test(res.error.message || '') ? 'Scouting needs a database update. Ask your team owner to apply it.' : res.error.message); return; }
+  const rows = (res.data || []).filter(r => r.opponent && r.data && r.data.kills);
+  const opps = Array.from(new Set(rows.map(r => r.opponent))).sort();
+  if (!RS.opp || !opps.includes(RS.opp)) RS.opp = opps[0] || '';
+  const scoutForm = isStaff() ? '<details class="card"' + (opps.length ? '' : ' open') + '><summary><b>Scout a team by Riot ID</b> <span class="small muted">pulls their players\' recent games and saves the ones they played together</span></summary>' +
+    '<form id="rsform" class="rp-wo" style="margin-top:10px"><input name="opp" placeholder="Team name" maxlength="80" required value="' + esc(RS.opp) + '"><textarea name="ids" rows="3" placeholder="Riot IDs, one per line (Name#TAG)" required></textarea><button class="btn small">Scout</button><span class="small" id="rsstat"></span></form>' +
+    '<p class="small muted" style="margin:6px 0 0">To use a game we played against them, open the replay and fill in "Against".</p></details>' : '';
+  if (!opps.length) { el.innerHTML = head + scoutForm + empty('No replays are tagged with an opponent yet. Open a replay and fill in "Against", or scout a team by Riot ID.'); rsWire(el); return; }
+  let games = rows.filter(r => r.opponent === RS.opp);
+  const mapList = Array.from(new Set(games.map(r => r.map).filter(Boolean))).sort();
+  if (RS.map && !mapList.includes(RS.map)) RS.map = '';
+  games = games.filter(r => !RS.map || r.map === RS.map).map(r => {
+    const their = r.kind === 'scout' ? r.their_team : (r.our_team ? (r.data.teams || []).map(x => x.t).find(t => t !== r.our_team) : null);
+    return their ? { r, A: rpAnalyze(r.data, their, maps[String(r.map || '').toLowerCase()] || null) } : null;
+  }).filter(Boolean);
+  const cal = RS.map ? maps[RS.map.toLowerCase()] || null : null;
+  const vsUs = games.filter(g => g.r.kind !== 'scout').length;
+  const pct = (w, n) => n ? Math.round(100 * w / n) + '%' : '–';
+  // comps
+  const comps = {}; games.forEach(({ r, A }) => { const c = (r.data.players || []).filter(p => p.t === A.our).map(p => p.a).sort().join(', '); const k = (r.map || '?') + '|' + c; comps[k] = (comps[k] || 0) + 1; });
+  // players
+  const P = new Map();
+  games.forEach(({ r, A }) => A.st.forEach((x, id) => { if (x.p.t !== A.our) return; if (!P.has(id)) P.set(id, { name: x.p.n, agents: {}, n: 0, R: 0, k: 0, d: 0, s: 0, fk: 0, fd: 0, hs: 0, sh: 0, reg: { A: {}, D: {} } });
+    const o = P.get(id); o.name = x.p.n; o.n++; o.R += A.R; o.k += x.k; o.d += x.d; o.s += x.s; o.fk += x.fk; o.fd += x.fd; o.hs += x.hs; o.sh += x.hs + x.bs + x.ls; o.agents[x.p.a] = (o.agents[x.p.a] || 0) + 1; }));
+  // where each of their players shows up first in a round (earliest recorded spot), by side
+  const setups = new Map(), firstFights = [], plants = {}, postPlant = {}, evs = { fb: [] };
+  games.forEach(({ r, A }) => {
+    const label = (r.map || '') + ' ' + (r.started_at ? fmtDate(r.started_at) : '');
+    A.info.forEach(ri => {
+      const side = ri.atk === A.our ? 'A' : 'D';
+      const ks = A.KR[ri.i] || [];
+      const snap = ks[0] && ks[0].t < 45000 ? ks[0] : null;
+      if (snap) (snap.pl || []).forEach(p => { if (A.tOf(p[0]) !== A.our) return; const reg = A.region(p[1], p[2]); if (!reg) return;
+        if (!setups.has(p[0])) setups.set(p[0], { A: {}, D: {}, nA: 0, nD: 0 }); const s = setups.get(p[0]); s[side][reg] = (s[side][reg] || 0) + 1; });
+      if (snap) (snap.pl || []).forEach(p => { if (A.tOf(p[0]) === A.our && setups.has(p[0])) setups.get(p[0])['n' + side]++; });
+      if (side === 'A') { const site = ri.plant && ri.plant.by && A.tOf(ri.plant.by) === A.our ? (ri.plant.s || '?') : 'No plant'; const o = plants[site] = plants[site] || { n: 0, w: 0, t: 0 }; o.n++; if (ri.w === A.our) o.w++; if (ri.plant && ri.plant.t) o.t += ri.plant.t;
+        if (ri.plant && ri.plant.by && A.tOf(ri.plant.by) === A.our) (ri.plant.pl || []).forEach(p => { if (A.tOf(p[0]) !== A.our) return; const reg = A.region(p[1], p[2]); if (reg) { const k = (ri.plant.s || '?') + '|' + reg; postPlant[k] = (postPlant[k] || 0) + 1; } }); }
+    });
+    A.duels.filter(d => d.fb).forEach(d => { const won = d.kt === A.our, pos = won ? d.kp : d.vp, en = won ? d.vp : d.kp, side = (won ? d.katk : !d.katk) ? 'A' : 'D';
+      if (pos) firstFights.push({ x: pos[0], y: pos[1], ox: en && en[0], oy: en && en[1], k: won, side, fb: true, t: (won ? rpName(A, d.k) + ' got first blood on ' + rpName(A, d.v) : rpName(A, d.v) + ' died first to ' + rpName(A, d.k)) + ' · ' + label + ' R' + (d.r + 1) + ' ' + fmtMs(d.t) });
+      evs.fb.push({ id: r.id, r: d.r, t: d.t, label, side, won, who: won ? rpName(A, d.k) : rpName(A, d.v), reg: won ? d.kreg : d.vreg }); });
+  });
+  const ctl = '<div class="row kmctl" style="margin-bottom:12px"><select id="rso">' + opps.map(o => '<option' + (o === RS.opp ? ' selected' : '') + '>' + esc(o) + '</option>').join('') + '</select>' +
+    '<select id="rsm"><option value="">All maps</option>' + mapList.map(m => '<option' + (RS.map === m ? ' selected' : '') + '>' + esc(m) + '</option>').join('') + '</select>' +
+    '<span class="small muted">' + games.length + ' replay' + (games.length === 1 ? '' : 's') + ' (' + vsUs + ' against us, ' + (games.length - vsUs) + ' of their own games) · ' + games.reduce((s, g) => s + g.A.R, 0) + ' rounds</span></div>';
+  const plist = Array.from(P.entries()).sort((a, b) => b[1].n - a[1].n);
+  const topRegs = (obj, n) => { const tot = Object.values(obj).reduce((s, x) => s + x, 0); return Object.entries(obj).sort((a, b) => b[1] - a[1]).slice(0, 3).map(([k, v]) => esc(k) + ' <span class="muted">' + Math.round(100 * v / Math.max(1, n || tot)) + '%</span>').join(', ') || '–'; };
+  const ff = firstFights.filter(p => p.side === RS.side);
+  el.innerHTML = head + scoutForm + ctl +
+    '<div class="card"><h3 style="margin:0 0 8px">Their players</h3><div class="tablewrap"><table><thead><tr><th>Player</th><th>Agents</th><th class="num">Replays</th><th class="num">K/D</th><th class="num">ACS</th><th class="num">HS %</th><th class="num">First kills–deaths</th><th>Where they start on defense</th><th>Where they start on attack</th></tr></thead><tbody>' +
+      plist.map(([id, o]) => { const s = setups.get(id) || { A: {}, D: {}, nA: 0, nD: 0 };
+        return '<tr><td><b>' + esc(o.name) + '</b></td><td class="small">' + esc(Object.entries(o.agents).sort((a, b) => b[1] - a[1]).map(([a2, n]) => a2 + (n > 1 ? ' ×' + n : '')).join(', ')) + '</td><td class="num">' + o.n + '</td><td class="num">' + (o.k / Math.max(1, o.d)).toFixed(2) + '</td><td class="num">' + Math.round(o.s / Math.max(1, o.R)) + '</td><td class="num">' + pct(o.hs, o.sh) + '</td><td class="num">' + o.fk + '–' + o.fd + '</td>' +
+          '<td class="small">' + topRegs(s.D, s.nD) + '</td><td class="small">' + topRegs(s.A, s.nA) + '</td></tr>'; }).join('') +
+    '</tbody></table></div><p class="small muted" style="margin:8px 0 0">"Where they start" is each player\'s spot at the first recorded moment of a round (the first kill, if it happens in the first 45 s), as a share of those rounds.' + (RS.map ? '' : ' Pick a map for spots that mean something.') + '</p></div>' +
+    '<div class="card"><div class="row spread"><h3 style="margin:0">First fights</h3><div class="row" style="gap:6px">' + [['D', 'On defense'], ['A', 'On attack']].map(([k, l]) => '<button class="btn small ' + (RS.side === k ? '' : 'ghost') + '" data-rss="' + k + '">' + l + '</button>').join('') + '</div></div>' +
+      '<div class="kgrid" style="margin-top:10px"><div>' + (RS.map ? killMapHtml(cal, ff, { lines: true, heat: true }) + killLegend() : '<p class="small muted">Pick a map to see where their first fights happen.</p>') + '</div><div>' +
+      '<div class="mini-kpis" style="grid-template-columns:repeat(2,1fr)">' + kpi(ff.filter(p => p.k).length + '–' + ff.filter(p => !p.k).length, 'First fights won–lost') + kpi(pct(ff.filter(p => p.k).length, ff.length), 'First fight win %') + '</div>' +
+      (() => { const by = {}; evs.fb.filter(e => e.side === RS.side && e.reg).forEach(e => { const o = by[e.reg] = by[e.reg] || { w: 0, l: 0, who: {} }; e.won ? o.w++ : o.l++; o.who[e.who] = (o.who[e.who] || 0) + 1; });
+        const list = Object.entries(by).sort((a, b) => (b[1].w + b[1].l) - (a[1].w + a[1].l)).slice(0, 8);
+        return list.length ? '<h3 style="margin:12px 0 6px">Where their first fights are</h3><div class="tablewrap"><table><thead><tr><th>Position</th><th class="num">W–L</th><th>Who</th></tr></thead><tbody>' + list.map(([k, o]) => '<tr><td>' + esc(k) + '</td><td class="num">' + o.w + '–' + o.l + '</td><td class="small">' + esc(Object.entries(o.who).sort((a, b) => b[1] - a[1]).map(([n, c]) => n + (c > 1 ? ' ×' + c : '')).join(', ')) + '</td></tr>').join('') + '</tbody></table></div>' : ''; })() +
+      '</div></div></div>' +
+    '<div class="rp-findgrid"><div class="card"><h3 style="margin:0 0 8px">Their attack: where they plant</h3><div class="tablewrap"><table><thead><tr><th>Site</th><th class="num">Rounds</th><th class="num">Won</th><th class="num">Avg plant time</th></tr></thead><tbody>' +
+      Object.entries(plants).sort((a, b) => b[1].n - a[1].n).map(([k, o]) => '<tr><td>' + esc(k) + '</td><td class="num">' + o.n + '</td><td class="num">' + pct(o.w, o.n) + '</td><td class="num">' + (k !== 'No plant' && o.n ? fmtMs(o.t / o.n) : '–') + '</td></tr>').join('') + '</tbody></table></div></div>' +
+      '<div class="card"><h3 style="margin:0 0 8px">After they plant: where they play</h3>' + (Object.keys(postPlant).length ? '<div class="tablewrap"><table><thead><tr><th>Site</th><th>Position</th><th class="num">Times</th></tr></thead><tbody>' +
+        Object.entries(postPlant).sort((a, b) => b[1] - a[1]).slice(0, 10).map(([k, n]) => { const [s2, reg] = k.split('|'); return '<tr><td>' + esc(s2) + '</td><td>' + esc(reg) + '</td><td class="num">' + n + '</td></tr>'; }).join('') + '</tbody></table></div>' : '<p class="small muted">No plants with recorded positions yet.</p>') + '</div></div>' +
+    '<div class="card"><h3 style="margin:0 0 8px">Comps</h3><div class="tablewrap"><table><thead><tr><th>Map</th><th>Agents</th><th class="num">Times</th></tr></thead><tbody>' +
+      Object.entries(comps).sort((a, b) => b[1] - a[1]).map(([k, n]) => { const [m, c] = k.split('|'); return '<tr><td>' + esc(m) + '</td><td>' + esc(c) + '</td><td class="num">' + n + '</td></tr>'; }).join('') + '</tbody></table></div></div>' +
+    (games.length ? rpTeamRecord(games).replace('Team record across these replays', 'Their record by situation').replace('<th class="num">Us</th>', '<th class="num">Them</th>').replace('<th class="num">Opponents</th>', '<th class="num">Their opponents</th>') : '') +
+    '<div class="card"><h3 style="margin:0 0 8px">Replays used</h3>' + games.map(({ r }) => '<a class="rp-evc" href="#/replays/' + r.id + '">' + esc((r.map || '') + ' ' + (r.started_at ? fmtDate(r.started_at) : '') + (r.kind === 'scout' ? ' · their game' : ' · vs us')) + '</a>').join(' ') + '</div>';
+  $('#rso', el).onchange = e => { RS.opp = e.target.value; RS.map = ''; replayScouting(el); };
+  $('#rsm', el).onchange = e => { RS.map = e.target.value; replayScouting(el); };
+  $$('[data-rss]', el).forEach(b => b.onclick = () => { RS.side = b.dataset.rss; replayScouting(el); });
+  rsWire(el);
+}
+function rsWire(el) {
+  const f = $('#rsform', el); if (!f) return;
+  f.onsubmit = async e => { e.preventDefault(); const st = $('#rsstat', el);
+    const ids = f.ids.value.split(/[\n,]+/).map(s => s.trim()).filter(Boolean);
+    st.textContent = 'Pulling their games from Riot… (up to a minute)';
+    try { const r = await riotCall({ action: 'scout', opponent: f.opp.value.trim(), riot_ids: ids }); RS.opp = f.opp.value.trim(); RS.map = '';
+      st.textContent = 'Saved ' + (r.replays_saved || 0) + ' of their games as replays.'; setTimeout(() => replayScouting(el), 600); }
+    catch (err) { st.textContent = err.message; } };
 }
 
 // expose pure helpers for tests
