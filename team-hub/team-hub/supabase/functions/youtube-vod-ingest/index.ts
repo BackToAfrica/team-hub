@@ -49,6 +49,7 @@ function parseJsonResult(value: any): any {
   }
   return candidate && typeof candidate === "object" ? candidate : { raw_text: String(candidate ?? "") };
 }
+const playerRowSchema = () => (metadataSchema as any).properties.player_performance;
 const metadataSchema = {
   type: "object",
   additionalProperties: false,
@@ -68,8 +69,8 @@ const metadataSchema = {
     duration_seconds: { type: ["integer", "null"] },
     summary: { type: ["string", "null"] },
     player_performance: { type: "array", items: { type: "object", additionalProperties: false, properties: {
-      player: { type: ["string","null"] }, agent: { type: ["string","null"] }, kills: { type: ["integer","null"] }, deaths: { type: ["integer","null"] }, assists: { type: ["integer","null"] }, first_kills: { type: ["integer","null"] }, first_deaths: { type: ["integer","null"] }, hs_kills: { type: ["integer","null"] }, notes: { type: ["string","null"] }, confidence: { type: "string", enum: ["high","medium","low","unknown"] }
-    }, required: ["player","agent","kills","deaths","assists","first_kills","first_deaths","hs_kills","notes","confidence"] } },
+      player: { type: ["string","null"] }, team: { type: ["string","null"], description: "Team name or side shown on the scoreboard for this player (e.g. the team name, or 'top'/'bottom')." }, agent: { type: ["string","null"] }, acs: { type: ["integer","null"], description: "Average combat score from the scoreboard." }, kills: { type: ["integer","null"] }, deaths: { type: ["integer","null"] }, assists: { type: ["integer","null"] }, first_kills: { type: ["integer","null"] }, first_deaths: { type: ["integer","null"] }, hs_kills: { type: ["integer","null"] }, notes: { type: ["string","null"] }, confidence: { type: "string", enum: ["high","medium","low","unknown"] }
+    }, required: ["player","team","agent","acs","kills","deaths","assists","first_kills","first_deaths","hs_kills","notes","confidence"] } },
     round_timeline: { type: "array", items: { type: "object", additionalProperties: false, properties: {
       round: { type: ["integer","null"] }, timestamp_seconds: { type: ["integer","null"] }, side: { type: ["string","null"] }, winner: { type: ["string","null"] }, score_after: { type: ["string","null"] }, description: { type: "string" }, notable_players: { type: "array", items: { type: "string" } }, confidence: { type: "string", enum: ["high","medium","low","unknown"] }
     }, required: ["round","timestamp_seconds","side","winner","score_after","description","notable_players","confidence"] } },
@@ -101,6 +102,21 @@ const metadataSchema = {
   },
   required: ["title", "date", "opponent", "map", "team_a_name", "team_b_name", "team_a_score", "team_b_score", "our_score", "opponent_score", "score", "match_result", "duration_seconds", "summary", "player_performance", "round_timeline", "opening_duels", "clutches", "utility_events", "coaching_points", "analysis_limitations", "confidence"]
 };
+const scoreboardSchema = {
+  type: "object", additionalProperties: false,
+  properties: {
+    map: { type: ["string", "null"] },
+    team_a_name: { type: ["string", "null"] }, team_b_name: { type: ["string", "null"] },
+    team_a_score: { type: ["integer", "null"] }, team_b_score: { type: ["integer", "null"] },
+    scoreboard_timestamp_seconds: { type: ["integer", "null"], description: "Seconds from video start where the clearest end-of-game scoreboard is visible." },
+    player_performance: null as any,
+    analysis_limitations: { type: "array", items: { type: "string" } },
+  },
+  required: ["map", "team_a_name", "team_b_name", "team_a_score", "team_b_score", "scoreboard_timestamp_seconds", "player_performance", "analysis_limitations"],
+};
+const SCOREBOARD_PROMPT = "This is a VALORANT match recording. Find the end-of-game scoreboard: the final Tab scoreboard or the post-match summary screen at the very end, when both teams are listed. " +
+  "If there is no end screen, use the last Tab scoreboard shown in the video. Read every player row exactly as written: player name, team, agent, ACS, kills, deaths, assists, first kills/first bloods and first deaths if shown, headshot kills if shown. " +
+  "Copy names character for character; never guess a name or a number. Use null for anything you can't read clearly and set confidence to low. Don't add players who aren't on the scoreboard. Return only data matching the JSON schema.";
 Deno.serve(async (req: Request) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: cors });
   if (req.method !== "POST") return response({ error: "Method not allowed" }, 405);
@@ -185,7 +201,7 @@ Deno.serve(async (req: Request) => {
         return response({ error: jobError.message }, 500);
       }
 
-      const prompt = "Analyze this video as a competitive VALORANT match VOD. Extract metadata and a grounded coaching breakdown from visible evidence only. Never invent player names, kills, round outcomes, timestamps, utility usage, or dates. If the HUD or scoreboard is unreadable, use null or empty arrays and explain why. The match date must be explicitly visible or clearly stated; never use today. Identify only the map in this recording. Use the final scoreboard, not a half-time score. Our team name, if supplied: " + String(body.our_team_name || "not provided") + ". Only assign our/opponent scores if the team identity is clear. Include readable player scoreboard stats, important round timeline events, first-blood/first-death opening duels, clear 1vX clutches, notable visible utility usage/mistakes, and specific timestamped coaching points. Timestamps are seconds from video start. Keep lists concise and prioritize high-confidence evidence. Distinguish observed facts from recommendations. Return only data matching the JSON schema.";
+      const prompt = "Analyze this video as a competitive VALORANT match VOD. Extract metadata and a grounded coaching breakdown from visible evidence only. Never invent player names, kills, round outcomes, timestamps, utility usage, or dates. If the HUD or scoreboard is unreadable, use null or empty arrays and explain why. The match date must be explicitly visible or clearly stated; never use today. Identify only the map in this recording. Use the final scoreboard, not a half-time score. Our team name, if supplied: " + String(body.our_team_name || "not provided") + ". Only assign our/opponent scores if the team identity is clear. Include every player row from the end-of-game scoreboard (final Tab scoreboard or post-match screen: name, team, agent, ACS, K/D/A, first kills/deaths) copied exactly, important round timeline events, first-blood/first-death opening duels, clear 1vX clutches, notable visible utility usage/mistakes, and specific timestamped coaching points. Timestamps are seconds from video start. Keep lists concise and prioritize high-confidence evidence. Distinguish observed facts from recommendations. Return only data matching the JSON schema.";
       const analysisResponse = await fetch("https://api.twelvelabs.io/v1.3/analyze/tasks", {
         method: "POST",
         headers: { "x-api-key": apiKey, "Content-Type": "application/json", "Accept": "application/json" },
@@ -213,6 +229,37 @@ Deno.serve(async (req: Request) => {
       return response({ ok: true, review_id: review.id, job_id: job.id, task_id: task.task_id, status: task.status }, 201);
     }
 
+    if (body?.action === "read_scoreboard") {
+      if (!apiKey) return response({ error: "Video analysis isn't set up yet. Add TWELVELABS_API_KEY to Supabase Edge Function secrets, then retry." }, 503);
+      const reviewId = Number(body.review_id);
+      const { data: review } = await userClient.from("reviews").select("id, vod").eq("id", reviewId).maybeSingle();
+      if (!review?.vod?.startsWith("storage://" + BUCKET + "/")) return response({ error: "The scoreboard can only be read from an uploaded video file, not a YouTube or Twitch link." }, 400);
+      const path = review.vod.slice(("storage://" + BUCKET + "/").length);
+      const { data: signed, error: signError } = await admin.storage.from(BUCKET).createSignedUrl(path, 86400);
+      if (signError || !signed?.signedUrl) return response({ error: signError?.message || "Could not prepare the video." }, 500);
+      (scoreboardSchema.properties as any).player_performance = playerRowSchema();
+      const start = await fetch("https://api.twelvelabs.io/v1.3/analyze/tasks", {
+        method: "POST",
+        headers: { "x-api-key": apiKey, "Content-Type": "application/json", "Accept": "application/json" },
+        body: JSON.stringify({ model_name: "pegasus1.5", video: { type: "url", url: signed.signedUrl }, prompt: SCOREBOARD_PROMPT, temperature: 0, max_tokens: 4000,
+          response_format: { type: "json_schema", json_schema: { name: "valorant_scoreboard", schema: scoreboardSchema } } }),
+        signal: AbortSignal.timeout(30000),
+      });
+      if (!start.ok) return response({ error: "TwelveLabs couldn't start reading the scoreboard: " + (await start.text()).slice(0, 300) }, 502);
+      const task = await start.json();
+      const { data: job } = await userClient.from("vod_analysis_jobs").select("id, metadata").eq("review_id", reviewId).eq("source", "upload").maybeSingle();
+      const meta = { ...(job?.metadata || {}), kind: "scoreboard", scoreboard_requested_by: authData.user.id };
+      if (job) {
+        const { error } = await userClient.from("vod_analysis_jobs").update({ provider_task_id: task.task_id, status: "processing", stage: "reading_scoreboard", progress: 30, error_message: null, metadata: meta }).eq("id", job.id);
+        if (error) return response({ error: error.message }, 500);
+      } else {
+        const { error } = await userClient.from("vod_analysis_jobs").insert({ review_id: reviewId, source: "upload", source_url: review.vod, youtube_video_id: "upload_" + crypto.randomUUID().replace(/-/g, ""),
+          video_title: path.split("/").pop(), status: "processing", stage: "reading_scoreboard", progress: 30, provider: "twelvelabs", provider_task_id: task.task_id, metadata: meta });
+        if (error) return response({ error: error.message }, 500);
+      }
+      return response({ ok: true, status: "processing", task_id: task.task_id });
+    }
+
     if (body?.action === "poll_upload_analysis") {
       const reviewId = Number(body.review_id);
       const { data: job, error: jobError } = await userClient.from("vod_analysis_jobs").select("*").eq("review_id", reviewId).eq("source", "upload").maybeSingle();
@@ -236,6 +283,17 @@ Deno.serve(async (req: Request) => {
         return response({ ok: true, status: "processing", provider_status: status, progress: 60 });
       }
       const extracted = parseJsonResult(task.result ?? task.output ?? task.data ?? task);
+      if (job.metadata?.kind === "scoreboard") {
+        const rows = Array.isArray(extracted.player_performance) ? extracted.player_performance : [];
+        const merged = { ...(job.result || {}), player_performance: rows, scoreboard: { map: extracted.map ?? null, team_a_name: extracted.team_a_name ?? null, team_b_name: extracted.team_b_name ?? null, team_a_score: extracted.team_a_score ?? null, team_b_score: extracted.team_b_score ?? null, timestamp_seconds: extracted.scoreboard_timestamp_seconds ?? null, limitations: extracted.analysis_limitations || [], read_at: new Date().toISOString() } };
+        const { data: rv } = await userClient.from("reviews").select("map, score").eq("id", reviewId).maybeSingle();
+        const fill: Record<string, unknown> = {};
+        if (!rv?.map && extracted.map) fill.map = String(extracted.map).slice(0, 40);
+        if (!rv?.score && Number.isInteger(extracted.team_a_score) && Number.isInteger(extracted.team_b_score)) { fill.score = extracted.team_a_score + "-" + extracted.team_b_score; fill.team_a_score = extracted.team_a_score; fill.team_b_score = extracted.team_b_score; }
+        if (Object.keys(fill).length) await userClient.from("reviews").update(fill).eq("id", reviewId);
+        await userClient.from("vod_analysis_jobs").update({ status: "completed", stage: "scoreboard_ready", progress: 100, result: merged, error_message: null, metadata: { ...(job.metadata || {}), kind: null } }).eq("id", job.id);
+        return response({ ok: true, status: "completed", result: merged, scoreboard: true });
+      }
       const date = safeDate(extracted.date);
       const teamAScore = Number.isInteger(extracted.team_a_score) ? extracted.team_a_score : null;
       const teamBScore = Number.isInteger(extracted.team_b_score) ? extracted.team_b_score : null;

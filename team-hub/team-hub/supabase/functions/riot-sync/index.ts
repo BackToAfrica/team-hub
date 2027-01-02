@@ -947,6 +947,70 @@ Deno.serve(async (req: Request) => {
       if (!MATCH_UUID.test(matchId)) return json({ error: "That file has no match ID in it. Use a replay file from VALORANT's Demos folder." }, 400);
       return json({ ok: true, ...(await importReplay(admin, team, uid, matchId)) });
     }
+    if (action === "vod_riot_games" || action === "vod_riot_stats") {
+      // Stats for a VOD from Riot's match data: pick the game the VOD is of, and its stats land in player stats.
+      const { data: staff } = await userClient.rpc("is_staff");
+      if (staff !== true) return json({ error: "Only team staff can add stats from Riot." }, 403);
+      const { data: team } = await userClient.rpc("my_team");
+      const reviewId = Number(body.review_id);
+      const { data: rev } = await admin.from("reviews").select("id, team_id, date, map").eq("id", reviewId).maybeSingle();
+      if (!team || !rev || rev.team_id !== team) return json({ error: "That VOD isn't on your team." }, 404);
+      if (action === "vod_riot_games") {
+        const { data: rows } = await admin.from("riot_matches").select("match_id, started_at, map, queue, rounds_won, rounds_lost, user_id").eq("team_id", team).order("started_at", { ascending: false }).limit(400);
+        const by = new Map<string, any>();
+        for (const r of rows || []) {
+          if (!STANDARD.has(String(r.queue || ""))) continue;
+          const x = by.get(r.match_id) || { match_id: r.match_id, started_at: r.started_at, date: etDate(r.started_at), map: r.map, queue: r.queue, score: [r.rounds_won, r.rounds_lost], players: 0 };
+          x.players++; by.set(r.match_id, x);
+        }
+        let games = [...by.values()];
+        const near = (g: any) => (rev.date && g.date && Math.abs(new Date(g.date).getTime() - new Date(rev.date).getTime()) <= 86400000 ? 2 : 0) + (rev.map && g.map && String(g.map).toLowerCase() === String(rev.map).toLowerCase() ? 1 : 0);
+        games = games.map((g) => ({ ...g, likely: near(g) >= 2 || (near(g) === 1 && !rev.date) })).sort((a, b) => near(b) - near(a) || String(b.started_at).localeCompare(String(a.started_at))).slice(0, 40);
+        const { data: cur } = await admin.from("player_stats").select("riot_match_id").eq("review_id", reviewId).not("riot_match_id", "is", null).limit(1);
+        return json({ ok: true, games, linked: cur?.[0]?.riot_match_id || null });
+      }
+      const matchId = String(body.match_id || "").trim().toLowerCase();
+      if (!MATCH_UUID.test(matchId)) return json({ error: "Pick a game first." }, 400);
+      const { data: who } = await admin.from("riot_matches").select("user_id").eq("team_id", team).eq("match_id", matchId).limit(1);
+      if (!who?.length) return json({ error: "No one on your team has this game in their Riot history." }, 404);
+      const { data: link } = await admin.from("riot_links").select("region").eq("user_id", who[0].user_id).maybeSingle();
+      const region = link?.region || "na";
+      const r = await henrik(`/valorant/v4/match/${region}/${matchId}`);
+      if (r.notFound || !r.body?.data) return json({ error: "Riot doesn't have this game any more." }, 404);
+      const match = r.body.data;
+      const linked = await teamPuuids(admin, team) as Map<string, any>;
+      const side = ourSide(match, linked);
+      if (!side) return json({ error: "None of your linked players are in that game." }, 400);
+      const R = (match.rounds || []).length;
+      const md = match.metadata || {};
+      const date = etDate(md.started_at || new Date().toISOString());
+      const map = md.map?.name || md.map || rev.map || null;
+      const { data: roster } = await admin.from("roster").select("ign").eq("team_id", team);
+      const rosterIgn = new Map((roster || []).filter((x: any) => x.ign).map((x: any) => [String(x.ign).toLowerCase(), x.ign]));
+      const stats = scrimPlayerStats(match, side.team, R).map((p: any) => {
+        const riotId = `${p.name}#${p.tag}`;
+        const l = linked.get(p.puuid);
+        const player = (l?.ign && rosterIgn.get(String(l.ign).toLowerCase())) || rosterIgn.get(riotId.toLowerCase()) || rosterIgn.get(String(p.name).toLowerCase()) || l?.ign || riotId;
+        return { team_id: team, date, map, player, agent: p.agent, rounds: p.rounds, kills: p.kills, deaths: p.deaths, assists: p.assists,
+          kd: p.deaths ? +(p.kills / p.deaths).toFixed(2) : p.kills, true_hs_pct: p.true_hs_pct, first_kills: p.first_kills, first_deaths: p.first_deaths,
+          trades: p.trades, traded_deaths: p.traded_deaths, source: "Riot API (VOD)", riot_match_id: matchId, review_id: reviewId,
+          notes: p.acs != null ? `ACS ${p.acs}` : null };
+      });
+      // one set of stats per VOD: replace earlier VOD stats for this review
+      await admin.from("player_stats").delete().eq("review_id", reviewId).in("source", ["Riot API (VOD)", "VOD scoreboard"]);
+      // the game was already imported as a scrim? keep those rows (no double counting) and just tie them to this VOD
+      const { data: have } = await admin.from("player_stats").select("id").eq("team_id", team).eq("riot_match_id", matchId);
+      let saved = 0, reused = false;
+      if (have?.length) { await admin.from("player_stats").update({ review_id: reviewId }).eq("team_id", team).eq("riot_match_id", matchId); saved = have.length; reused = true; }
+      else if (stats.length) { const { error } = await admin.from("player_stats").insert(stats); if (error) throw new Error(error.message); saved = stats.length; }
+      // link the logged game (if any) to this VOD so rounds line up, and fill in a missing date/map
+      try { await admin.from("matches").update({ review_id: reviewId }).eq("team_id", team).eq("riot_match_id", matchId).is("review_id", null); } catch (_) { /* optional */ }
+      const patch: Record<string, unknown> = {}; if (!rev.date) patch.date = date; if (!rev.map && map) patch.map = map;
+      if (Object.keys(patch).length) await admin.from("reviews").update(patch).eq("id", reviewId);
+      let replay = false;
+      try { await storeReplay(admin, team, match, region, { uploaded_by: uid, source: "upload", linked }); replay = true; } catch (_) { /* replays are a bonus */ }
+      return json({ ok: true, saved, reused, players: stats.map((x) => x.player), map, date, replay });
+    }
     if (action === "scout") {
       const { data: staff } = await userClient.rpc("is_staff");
       if (staff !== true) return json({ error: "Only team staff can scout opponents." }, 403);
