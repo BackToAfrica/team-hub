@@ -963,18 +963,48 @@ Deno.serve(async (req: Request) => {
           const x = by.get(r.match_id) || { match_id: r.match_id, started_at: r.started_at, date: etDate(r.started_at), map: r.map, queue: r.queue, score: [r.rounds_won, r.rounds_lost], players: 0 };
           x.players++; by.set(r.match_id, x);
         }
-        let games = [...by.values()];
-        const near = (g: any) => (rev.date && g.date && Math.abs(new Date(g.date).getTime() - new Date(rev.date).getTime()) <= 86400000 ? 2 : 0) + (rev.map && g.map && String(g.map).toLowerCase() === String(rev.map).toLowerCase() ? 1 : 0);
-        games = games.map((g) => ({ ...g, likely: near(g) >= 2 || (near(g) === 1 && !rev.date) })).sort((a, b) => near(b) - near(a) || String(b.started_at).localeCompare(String(a.started_at))).slice(0, 40);
+        // deeper search: each linked player's longer stored history of scrims (custom) and Premier games
+        let deep = 0; const deepErr: string[] = [];
+        if (body.deep) {
+          const links = [...(await teamPuuids(admin, team) as Map<string, any>).values()].slice(0, 8);
+          for (const l of links) {
+            for (const mode of ["custom", "premier"]) {
+              try {
+                const res = await henrik(`/valorant/v1/by-puuid/stored-matches/${l.region || "na"}/${l.puuid}?mode=${mode}&size=25`);
+                const list = Array.isArray(res.body?.data) ? res.body.data : [];
+                for (const x of list) {
+                  const id = String(x?.meta?.id || "").toLowerCase(); if (!MATCH_UUID.test(id)) continue;
+                  const st = x?.meta?.started_at || null;
+                  const team = String(x?.stats?.team || "").toLowerCase();
+                  const t = x?.teams || {}; const mine = Number(t[team] ?? NaN), other = Number(t[team === "red" ? "blue" : "red"] ?? NaN);
+                  const g = by.get(id) || { match_id: id, started_at: st, date: st ? etDate(st) : null, map: x?.meta?.map?.name || null, queue: mode, score: [isNaN(mine) ? null : mine, isNaN(other) ? null : other], players: 0, who: new Set<string>(), older: true };
+                  if (!g.who) g.who = new Set<string>();
+                  if (!g.who.has(l.puuid)) { g.who.add(l.puuid); if (g.older) g.players++; }
+                  by.set(id, g);
+                }
+                deep++;
+              } catch (e) { deepErr.push(`${l.riot_name || "a player"}: ${String((e as Error).message || e).slice(0, 80)}`); }
+              await new Promise((r) => setTimeout(r, 500));
+            }
+          }
+        }
+        let games = [...by.values()].map((g: any) => { const { who: _w, ...rest } = g; return rest; });
+        // ★ only when it's the same day (either side of midnight) AND, if both are known, the same map
+        const sameDay = (g: any) => !!(rev.date && g.date && Math.abs(new Date(g.date).getTime() - new Date(rev.date).getTime()) <= 86400000);
+        const sameMap = (g: any) => !!(rev.map && g.map && String(g.map).toLowerCase() === String(rev.map).toLowerCase());
+        const rank = (g: any) => (sameDay(g) ? 2 : 0) + (sameMap(g) ? 1 : 0) + (g.date === rev.date ? 0.5 : 0);
+        games = games.map((g) => ({ ...g, likely: rev.date ? sameDay(g) && (!rev.map || !g.map || sameMap(g)) : sameMap(g) }))
+          .sort((a, b) => rank(b) - rank(a) || String(b.started_at).localeCompare(String(a.started_at))).slice(0, 60);
         const { data: cur } = await admin.from("player_stats").select("riot_match_id").eq("review_id", reviewId).not("riot_match_id", "is", null).limit(1);
-        return json({ ok: true, games, linked: cur?.[0]?.riot_match_id || null });
+        return json({ ok: true, games, linked: cur?.[0]?.riot_match_id || null, deep: body.deep ? { checked: deep, errors: deepErr } : null });
       }
       const matchId = String(body.match_id || "").trim().toLowerCase();
       if (!MATCH_UUID.test(matchId)) return json({ error: "Pick a game first." }, 400);
+      // region from a teammate who has it in their synced games; older games (from the deeper search) use any linked teammate's region
       const { data: who } = await admin.from("riot_matches").select("user_id").eq("team_id", team).eq("match_id", matchId).limit(1);
-      if (!who?.length) return json({ error: "No one on your team has this game in their Riot history." }, 404);
-      const { data: link } = await admin.from("riot_links").select("region").eq("user_id", who[0].user_id).maybeSingle();
-      const region = link?.region || "na";
+      let region = "na";
+      if (who?.length) { const { data: link } = await admin.from("riot_links").select("region").eq("user_id", who[0].user_id).maybeSingle(); region = link?.region || region; }
+      else { const any = [...(await teamPuuids(admin, team) as Map<string, any>).values()][0]; if (!any) return json({ error: "Link a Riot ID first." }, 400); region = any.region || region; }
       const r = await henrik(`/valorant/v4/match/${region}/${matchId}`);
       if (r.notFound || !r.body?.data) return json({ error: "Riot doesn't have this game any more." }, 404);
       const match = r.body.data;
