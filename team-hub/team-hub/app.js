@@ -1449,7 +1449,7 @@ function vodUploadModal() {
           render();
         } catch (err) {
           submit.disabled = false; submit.textContent = 'Upload & analyze VOD';
-          toast('Could not upload/analyze VOD: ' + (err.message || 'Unknown error'));
+          toast(vodUploadErr(err), 12000);
         }
       };
     });
@@ -1485,7 +1485,7 @@ function playerVodModal() {
         location.hash = '#/reviews/' + data; render();
       } catch (err) {
         submit.disabled = false; submit.textContent = 'Upload VOD'; prog.textContent = '';
-        toast('Couldn\'t upload: ' + (err.message || 'Unknown error'), 8000);
+        toast(vodUploadErr(err), 12000);
       }
     };
   });
@@ -6171,7 +6171,7 @@ async function vodStatsTools(el, r, vi, job, saved, seek) {
   const roster = team.players.filter(p => p.ign || p.name);
   const fromVod = (saved || []).filter(x => VOD_STAT_SOURCES.includes(x.source));
   const src = fromVod[0] ? fromVod[0].source : (saved || []).length ? (saved[0].source || 'Riot') : null;
-  let games = null, mode = null;
+  let games = null, mode = null, deepDone = false, deepNote = '';
   const guess = name => { const n = normName(String(name || '').split('#')[0]); if (!n) return '';
     const p = roster.find(x => normName(x.ign) === n || normName(x.name) === n || (x.riot_id && normName(String(x.riot_id).split('#')[0]) === n));
     return p ? (p.ign || p.name) : ''; };
@@ -6182,8 +6182,10 @@ async function vodStatsTools(el, r, vi, job, saved, seek) {
     const status = src ? '<p class="small" style="margin:0 0 10px"><span class="pill green">Stats saved</span> ' + (saved || []).length + ' players from ' + esc(src === 'VOD scoreboard' ? 'the video\'s scoreboard' : 'Riot\'s match data') + '. They count in each player\'s stats and the leaderboard. Adding them again replaces them.</p>'
       : '<p class="small muted" style="margin:0 0 10px">Save this game\'s stats once and they add to each player\'s stats and the leaderboard.</p>';
     let riot = '<div class="vs-sec"><b>From Riot\'s match data</b> <span class="small muted">Exact numbers. Works when a player with a linked Riot ID was in the game.</span>';
-    if (mode === 'riot' && games) riot += games.length ? '<div class="row" style="gap:8px;margin-top:8px"><select id="vsgame" style="flex:1">' + games.map(g => '<option value="' + esc(g.match_id) + '">' + esc((g.likely ? '★ ' : '') + [fmtDate(g.date), g.map, ({ competitive: 'Competitive', unrated: 'Unrated', premier: 'Premier', custom: 'Scrim / custom', swiftplay: 'Swiftplay' })[g.queue] || g.queue, g.score && g.score[0] != null ? g.score[0] + '–' + g.score[1] : '', g.players + ' of ours'].filter(Boolean).join(' · ')) + '</option>').join('') + '</select><button class="btn small" id="vsriotgo">Add stats</button></div><p class="small muted" style="margin:6px 0 0">★ = same day' + (r.map ? ' and map' : '') + ' as this VOD.</p>'
+    if (mode === 'riot' && games) riot += games.length ? '<div class="row" style="gap:8px;margin-top:8px"><select id="vsgame" style="flex:1">' + games.map(g => '<option value="' + esc(g.match_id) + '">' + esc((g.likely ? '★ ' : '') + [fmtDate(g.date), g.map, ({ competitive: 'Competitive', unrated: 'Unrated', premier: 'Premier', custom: 'Scrim / custom', swiftplay: 'Swiftplay' })[g.queue] || g.queue, g.score && g.score[0] != null ? g.score[0] + '–' + g.score[1] : '', (g.older ? 'older game' : g.players + ' of ours')].filter(Boolean).join(' · ')) + '</option>').join('') + '</select><button class="btn small" id="vsriotgo">Add stats</button></div><p class="small muted" style="margin:6px 0 0">★ = same day' + (r.map ? ' and map' : '') + ' as this VOD.</p>'
       : '<p class="small muted" style="margin:8px 0 0">No Riot games found for your linked players. Players need to link their Riot ID and update their stats first.</p>';
+    if (mode === 'riot' && games) riot += deepDone ? '<p class="small muted" style="margin:6px 0 0">Searched each linked player\'s older scrims and Premier games too' + (deepNote ? ' (' + esc(deepNote) + ')' : '') + '.</p>'
+      : '<p class="small" style="margin:6px 0 0">Don\'t see it? <a href="#" id="vsdeep">Search older scrims and Premier games</a> <span class="muted">(takes up to a minute)</span></p>';
     else riot += '<div style="margin-top:8px"><button class="btn small ghost" id="vsriot">Find the game</button></div>';
     riot += '</div>';
     let board = '<div class="vs-sec"><b>From the video\'s scoreboard</b> <span class="small muted">' + (isFile ? 'AI reads the end-of-game scoreboard. Check the numbers before saving.' : 'Only works on uploaded video files. YouTube and Twitch don\'t let apps read their videos, so use Riot\'s match data for this VOD.') + '</span>';
@@ -6205,6 +6207,10 @@ async function vodStatsTools(el, r, vi, job, saved, seek) {
     if ($('#vsts', box)) $('#vsts', box).onclick = e => { e.preventDefault(); seek(sb0.timestamp_seconds); };
     if ($('#vsriot', box)) $('#vsriot', box).onclick = async () => { const b = $('#vsriot', box); b.disabled = true; b.textContent = 'Looking…';
       try { const res = await riotCall({ action: 'vod_riot_games', review_id: r.id }); games = res.games || []; mode = 'riot'; draw(); } catch (err) { toast(err.message, 8000); b.disabled = false; b.textContent = 'Find the game'; } };
+    if ($('#vsdeep', box)) $('#vsdeep', box).onclick = async e => { e.preventDefault(); const a = $('#vsdeep', box); a.textContent = 'Searching…'; a.style.pointerEvents = 'none';
+      try { const res = await riotCall({ action: 'vod_riot_games', review_id: r.id, deep: true }); games = res.games || []; deepDone = true;
+        const er = res.deep && res.deep.errors || []; deepNote = er.length ? er.length + ' lookup' + (er.length === 1 ? '' : 's') + ' failed' : ''; draw(); }
+      catch (err) { toast(err.message, 8000); a.textContent = 'Search older scrims and Premier games'; a.style.pointerEvents = ''; } };
     if ($('#vsriotgo', box)) $('#vsriotgo', box).onclick = async () => { const b = $('#vsriotgo', box); b.disabled = true; b.textContent = 'Adding…';
       try { const res = await riotCall({ action: 'vod_riot_stats', review_id: r.id, match_id: $('#vsgame', box).value });
         toast('Stats added for ' + (res.players || []).join(', ') + (res.replay ? ' · 2D replay added too' : ''), 7000); S.cache = {}; render(); }
@@ -6236,6 +6242,13 @@ async function vodStatsTools(el, r, vi, job, saved, seek) {
     };
   };
   draw();
+}
+// plain-English upload errors; the common one is the storage plan's per-file size cap
+function vodUploadErr(err) {
+  const m = String((err && err.message) || err || 'Unknown error');
+  if (/413|Maximum size exceeded|exceeded the maximum allowed size|Payload too large/i.test(m))
+    return 'That video is bigger than your team\'s storage allows per file (the Free storage plan caps uploads at 50 MB). Upload it to YouTube as unlisted and use "Paste a YouTube link" instead, or ask your coach about raising the limit.';
+  return 'Couldn\'t upload the VOD: ' + m;
 }
 // expose pure helpers for tests
 window.__TEAMHUB__ = { vrfMatchId: vrfMatchId, rpAnalyze: rpAnalyze, goalValue: goalValue, tryAvg: tryAvg, compStats: compStats, lineChart: lineChart, teamAnalytics: teamAnalytics, playerAnalytics: playerAnalytics, buildInsights: buildInsights, makePracticePlan: makePracticePlan, metricValue: metricValue, md: md, planImport: planImport, mergeWork: mergeWork, coerce: coerce, compAnalysis: compAnalysis, calcStreak: calcStreak, parseCSV: parseCSV, TABLES: TABLES, normName: normName };
