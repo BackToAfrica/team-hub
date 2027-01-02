@@ -50,6 +50,18 @@
   "print": true
  },
  {
+  "js": "(document.querySelector('#vsdeep')||{}).textContent || 'no deep link'",
+  "print": true
+ },
+ {
+  "js": "document.querySelector('#vsdeep').click(); 1",
+  "wait": 2000
+ },
+ {
+  "js": "[[...document.querySelectorAll('#vsgame option')].map(o=>o.text).join(' || '), (document.querySelector('#vstats').innerText.match(/Searched each[^\\n]*/)||[''])[0]].join(' ## ')",
+  "print": true
+ },
+ {
   "js": "document.querySelector('#vsriotgo').click(); 1",
   "wait": 2500
  },
