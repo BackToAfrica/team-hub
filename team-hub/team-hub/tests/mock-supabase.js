@@ -57,7 +57,7 @@
           const uid = session && session.user.id; DB.riot_links = DB.riot_links || [];
           if (b.action === 'link') { if (!/#/.test(b.riot_id || '')) return { data: { error: 'Enter your Riot ID as Name#TAG (for example Fear#NA1).' }, error: null }; const [n, t] = b.riot_id.split('#'); DB.riot_links = DB.riot_links.filter(x => x.user_id !== uid).concat([{ user_id: uid, riot_name: n, riot_tag: t, region: 'na', synced_at: new Date().toISOString() }]); return { data: { ok: true, new_games: (DB.riot_matches || []).filter(m => m.user_id === uid).length }, error: null }; }
           if (b.action === 'unlink') { DB.riot_links = DB.riot_links.filter(x => x.user_id !== uid); return { data: { ok: true }, error: null }; }
-          if (b.action === 'sync_team') return { data: { ok: true, synced: 2, failed: 0 }, error: null };
+          if (b.action === 'sync_team') return { data: { ok: true, synced: 1, failed: 1, results: [{ name: 'Fear', riot_id: 'Fear#NA1', ok: true, games: 4 }, { name: 'Kai', riot_id: 'Kai#000', ok: false, error: 'Riot stats are busy right now (rate limit). Try again in a few minutes.' }], not_linked: ['Pip'] }, error: null };
           return { data: { ok: true, new_games: 0 }, error: null }; } },
         rpc: async (fn, args) => {
           if (fn === 'public_team') { const t = DB.teams.find(x => x.public_enabled && String(x.public_slug).toLowerCase() === String(args.p_slug).toLowerCase()); if (!t) return { data: null, error: null };
