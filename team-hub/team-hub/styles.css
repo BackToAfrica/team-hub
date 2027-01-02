@@ -1172,3 +1172,7 @@ td.rp-good { color: var(--good); font-weight: 600; background: color-mix(in srgb
 .rp-wo textarea, .rp-wo > .row, .rp-wo input[name="opp"] { grid-column: 1 / -1; }
 .rp-wo select { width: auto; }
 .rp-trec td, .rp-trec th { white-space: nowrap; }
+
+.rs-report{margin:-4px 0 14px;padding:10px 12px;border:1px solid var(--line,#2a2f3a);border-radius:8px}
+.rs-report p{margin:2px 0}
+.rs-bad{color:#ff858f}
