@@ -42,6 +42,10 @@
   DB.matches.push({ id: 50, team_id: 2, date: '2026-11-11', event: 'Premier', type: 'Official', opponent: 'Night Owls', map: 'Haven', rounds_won: 13, rounds_lost: 11 },
                   { id: 51, team_id: 2, date: '2026-11-09', event: 'Scrim', type: 'Scrim', opponent: 'XRG', map: 'Lotus', rounds_won: 7, rounds_lost: 13 });
   DB.player_stats.push({ id: 95, team_id: 2, date: '2026-11-11', map: 'Haven', player: 'newguy', kills: 20, deaths: 15, hs_kills: 6 });
+  if (/[?&]vodfile=1/.test(location.search)) {
+    DB.reviews.push({ id: 7001, team_id: 1, title: 'Scrim file VOD', vod: 'storage://team-vods/1/u-coach/scrim.mp4', date: '2026-12-30', map: 'Haven', type: 'Scrim', whose: 'Our team', published: false, owner_id: 'u-coach' });
+    DB.reviews.push({ id: 7002, team_id: 1, title: 'YT VOD', vod: 'https://www.youtube.com/watch?v=abcdefghijk', date: '2026-12-30', map: 'Haven', type: 'Scrim', whose: 'Our team', published: false, owner_id: 'u-coach' });
+  }
   DB.reviews.push({ id: 590, team_id: 2, date: '2026-11-11', title: 'Team Two vs Night Owls', map: 'Haven', vod: 'https://youtu.be/abc', summary: 'Good retakes' });
   DB.map_pool.push({ id: 9, team_id: 2, map: 'Haven', status: 'Main pick' });
 })();
