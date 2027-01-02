@@ -1,0 +1,107 @@
+[
+ {
+  "go": "file:///home/claude/teamapp-test/index.html?maps=1&as=u-coach#/replays",
+  "wait": 4500
+ },
+ {
+  "js": "[document.querySelectorAll('[data-rp]').length, document.querySelector('.rp-list').innerText.includes('Auto (Riot sync)'), document.querySelector('.rp-list').innerText.includes('Ghost Gaming'), document.querySelectorAll('.rp-tabs a').length].join(' | ')",
+  "print": true
+ },
+ {
+  "js": "location.hash='#/replays/scout'; 1",
+  "wait": 3500
+ },
+ {
+  "js": "[document.querySelector('#rso') && document.querySelector('#rso').value, document.querySelectorAll('table').length, (document.querySelector('main')||document.body).innerText.includes('Their players'), (document.querySelector('main')||document.body).innerText.includes('their game')].join(' | ')",
+  "print": true
+ },
+ {
+  "js": "document.querySelector('#rsm').value='Haven'; document.querySelector('#rsm').dispatchEvent(new Event('change')); 1",
+  "wait": 2000
+ },
+ {
+  "js": "[document.querySelectorAll('.kmap').length, document.querySelector('.kgrid') && document.querySelector('.kgrid').innerText.slice(0,160)].join(' | ')",
+  "print": true
+ },
+ {
+  "shot": "rs-scout.png",
+  "full": true
+ },
+ {
+  "js": "location.hash='#/replays/1/r0/t25000'; 1",
+  "wait": 3500
+ },
+ {
+  "js": "[document.querySelectorAll('[data-umode]').length, document.querySelectorAll('.rp-u').length, document.querySelectorAll('.rp-uchip').length, !!document.querySelector('#rpopp')].join(' | ')",
+  "print": true
+ },
+ {
+  "js": "document.querySelector('[data-umode=\"molly\"]').click(); const svg=document.querySelector('#rpsvg'); const r=svg.getBoundingClientRect(); svg.dispatchEvent(new MouseEvent('click',{clientX:r.left+r.width*0.5, clientY:r.top+r.height*0.5, bubbles:true})); 1",
+  "wait": 1200
+ },
+ {
+  "js": "[document.querySelectorAll('.rp-uchip').length, (window.__MOCKDB__.replay_utils||[]).length, document.querySelectorAll('.rp-u.molly').length].join(' | ')",
+  "print": true
+ },
+ {
+  "js": "document.querySelector('[data-umode=\"wall\"]').click(); const svw=document.querySelector('#rpsvg'); const rw=svw.getBoundingClientRect(); svw.dispatchEvent(new MouseEvent('click',{clientX:rw.left+rw.width*0.4, clientY:rw.top+rw.height*0.4, bubbles:true})); svw.dispatchEvent(new MouseEvent('click',{clientX:rw.left+rw.width*0.45, clientY:rw.top+rw.height*0.6, bubbles:true})); 1",
+  "wait": 1200
+ },
+ {
+  "js": "[(window.__MOCKDB__.replay_utils||[]).length, document.querySelectorAll('.rp-u.wall').length].join(' | ')",
+  "print": true
+ },
+ {
+  "shot": "rs-util.png"
+ },
+ {
+  "js": "const bn=document.querySelector('[data-nwo]'); bn? bn.click() : null; 1",
+  "wait": 1500
+ },
+ {
+  "js": "const fw=document.querySelector('.rp-wo'); fw ? (fw.requestSubmit(), 'submitted') : 'no form'",
+  "print": true,
+  "wait": 1200
+ },
+ {
+  "js": "[(window.__MOCKDB__.work_on||[]).slice(-1).map(w=>w.player+' / '+w.area+' / '+(w.watch||'').split('#')[1]+' / '+w.approved).join(''), (document.querySelector('.rp-wohost')||{innerText:''}).innerText].join(' | ')",
+  "print": true
+ },
+ {
+  "js": "location.hash='#/replays/issues'; 1",
+  "wait": 3500
+ },
+ {
+  "js": "[(document.querySelector('.rp-trec')||{}).innerText ? document.querySelector('.rp-trec').innerText.split('\\n').slice(0,4).join(' / ') : 'no table'].join(' | ')",
+  "print": true
+ },
+ {
+  "js": "document.querySelector('#rip').value='p0'; document.querySelector('#rip').dispatchEvent(new Event('change')); 1",
+  "wait": 1800
+ },
+ {
+  "js": "const bb=document.querySelector('[data-iwo]'); bb ? (bb.click(), 'clicked') : 'none'",
+  "print": true,
+  "wait": 1500
+ },
+ {
+  "js": "const ff=document.querySelector('.rp-wo'); ff ? ff.issue.value : 'no form'",
+  "print": true
+ },
+ {
+  "go": "file:///home/claude/teamapp-test/index.html?maps=1&as=u-fear#/replays/4",
+  "wait": 3500
+ },
+ {
+  "js": "[document.querySelector('.page-h').innerText.includes('Scouting'), !!document.querySelector('#rpside'), document.querySelectorAll('[data-nwo]').length].join(' | ')",
+  "print": true
+ },
+ {
+  "go": "file:///home/claude/teamapp-test/index.html?maps=1&as=u-fear#/replays/scout",
+  "wait": 3500
+ },
+ {
+  "js": "[!!document.querySelector('#rsform'), !!document.querySelector('#rso')].join(' | ')",
+  "print": true
+ }
+]
