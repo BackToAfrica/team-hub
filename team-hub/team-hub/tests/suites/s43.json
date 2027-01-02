@@ -1,0 +1,76 @@
+[
+ {
+  "go": "file:///home/claude/teamapp-test/index.html?vodfile=1&as=u-coach#/reviews/7001",
+  "wait": 4000
+ },
+ {
+  "js": "1"
+ },
+ {
+  "js": "(document.querySelector('#vstats')||{innerText:'NO PANEL'}).innerText.slice(0,400)",
+  "print": true
+ },
+ {
+  "js": "document.querySelector('#vsread').click(); 1",
+  "wait": 2500
+ },
+ {
+  "js": "(document.querySelector('#vstats')||{innerText:'NO PANEL'}).innerText.match(/Reading the scoreboard[^\\n]*/)?.[0] || 'no reading line'",
+  "print": true
+ },
+ {
+  "js": "document.querySelector('#vscheck').click(); 1",
+  "wait": 2500
+ },
+ {
+  "js": "[...document.querySelectorAll('[data-vsr]')].map(tr=>tr.querySelector('b').innerText+'\u2192'+(tr.querySelector('[data-f=player]').value||'skip')).join(', ')",
+  "print": true
+ },
+ {
+  "shot": "vod-stats-board.png"
+ },
+ {
+  "js": "document.querySelector('#vssave').click(); 1",
+  "wait": 2500
+ },
+ {
+  "js": "window.__MOCKDB__.player_stats.filter(x=>x.review_id===7001).map(x=>[x.player,x.agent,x.kills+'/'+x.deaths+'/'+x.assists,x.rounds,x.source,x.hs_kill_pct].join(' ')).join(' | ')",
+  "print": true
+ },
+ {
+  "js": "(document.querySelector('#vstats')||{}).innerText.match(/Stats saved[^\\n]*/)?.[0]",
+  "print": true
+ },
+ {
+  "js": "document.querySelector('#vsriot').click(); 1",
+  "wait": 2000
+ },
+ {
+  "js": "[...document.querySelectorAll('#vsgame option')].map(o=>o.text).join(' || ')",
+  "print": true
+ },
+ {
+  "js": "document.querySelector('#vsriotgo').click(); 1",
+  "wait": 2500
+ },
+ {
+  "js": "window.__MOCKDB__.player_stats.filter(x=>x.review_id===7001).map(x=>[x.player,x.source].join(' ')).join(' | ')",
+  "print": true
+ },
+ {
+  "js": "location.hash='#/reviews/7002'; 1",
+  "wait": 3000
+ },
+ {
+  "js": "[!!document.querySelector('#vsread'), /YouTube and Twitch don't let apps read/.test((document.querySelector('#vstats')||{}).innerText||'')].join(' | ')",
+  "print": true
+ },
+ {
+  "go": "file:///home/claude/teamapp-test/index.html?vodfile=1&as=u-coach#/team/leaderboard",
+  "wait": 3000
+ },
+ {
+  "js": "[...document.querySelectorAll('tbody tr')].map(r=>r.innerText.replace(/\\s+/g,' ').slice(0,60)).join(' || ')",
+  "print": true
+ }
+]
