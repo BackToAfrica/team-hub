@@ -1180,3 +1180,8 @@ td.rp-good { color: var(--good); font-weight: 600; background: color-mix(in srgb
 .vod-src{margin:6px 0 10px}
 .vod-link-prev{display:flex;align-items:center;gap:12px;min-height:0}
 .vod-link-prev .thumb{width:120px;height:68px;flex:none;border-radius:6px}
+
+.vs-sec{padding:10px 0;border-top:1px solid var(--line,#2a2f3a)}
+.vs-sec:first-of-type{border-top:0}
+.vs-tbl input,.vs-tbl select{padding:4px 6px;font-size:12px}
+.vs-tbl td{vertical-align:middle}

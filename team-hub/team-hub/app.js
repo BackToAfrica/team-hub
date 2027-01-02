@@ -1599,6 +1599,7 @@ async function reviewDetail(el, r, work) {
   el.addEventListener('click', e => { const t = e.target.closest('[data-vodseek]'); if (t) { e.preventDefault(); seekTo(Number(t.dataset.vodseek)); } });
   if (isOurs(r) || isStaff()) reviewRoundsPanel(el, r, vi, seekTo).catch(err => console.warn('rounds', err));
   if (isStaff()) clipsPanel(el, r, seekTo).catch(err => console.warn('clips', err));
+  if (isStaff()) vodStatsTools(el, r, vi, vodJob, revStats, seekTo).catch(err => console.warn('vod stats', err));
   vodNotesPanel(el, r, seekTo).catch(err => console.warn('notes', err));
   if ($('#delmyvod')) $('#delmyvod').onclick = async () => {
     if (!confirm('Delete "' + (r.title || 'this VOD') + '" and your notes on it? This can\'t be undone.')) return;
@@ -6158,6 +6159,83 @@ function vodLinkModal(staff) {
       location.hash = '#/reviews/' + data; render();
     };
   });
+}
+// ---- Player stats for a VOD: from Riot's match data, or read off the end-of-game scoreboard in an uploaded video.
+// Saved rows go into player_stats tied to the VOD, so each player's stats and the leaderboard grow as VODs are added.
+const VOD_STAT_SOURCES = ['Riot API (VOD)', 'VOD scoreboard'];
+async function vodStatsTools(el, r, vi, job, saved, seek) {
+  const host = $('.vcol', el); if (!host) return;
+  const box = document.createElement('div'); box.id = 'vstats'; host.appendChild(box);
+  const isFile = !!(r.vod && String(r.vod).startsWith('storage://'));
+  const team = await teamPlayers().catch(() => ({ players: [] }));
+  const roster = team.players.filter(p => p.ign || p.name);
+  const fromVod = (saved || []).filter(x => VOD_STAT_SOURCES.includes(x.source));
+  const src = fromVod[0] ? fromVod[0].source : (saved || []).length ? (saved[0].source || 'Riot') : null;
+  let games = null, mode = null;
+  const guess = name => { const n = normName(String(name || '').split('#')[0]); if (!n) return '';
+    const p = roster.find(x => normName(x.ign) === n || normName(x.name) === n || (x.riot_id && normName(String(x.riot_id).split('#')[0]) === n));
+    return p ? (p.ign || p.name) : ''; };
+  const sb0 = job && job.result && job.result.scoreboard, rows0 = job && job.result && Array.isArray(job.result.player_performance) ? job.result.player_performance : [];
+  const reading = job && job.status === 'processing' && /scoreboard/.test(job.stage || '');
+  const num = (v) => v == null || v === '' ? '' : String(v);
+  const draw = () => {
+    const status = src ? '<p class="small" style="margin:0 0 10px"><span class="pill green">Stats saved</span> ' + (saved || []).length + ' players from ' + esc(src === 'VOD scoreboard' ? 'the video\'s scoreboard' : 'Riot\'s match data') + '. They count in each player\'s stats and the leaderboard. Adding them again replaces them.</p>'
+      : '<p class="small muted" style="margin:0 0 10px">Save this game\'s stats once and they add to each player\'s stats and the leaderboard.</p>';
+    let riot = '<div class="vs-sec"><b>From Riot\'s match data</b> <span class="small muted">Exact numbers. Works when a player with a linked Riot ID was in the game.</span>';
+    if (mode === 'riot' && games) riot += games.length ? '<div class="row" style="gap:8px;margin-top:8px"><select id="vsgame" style="flex:1">' + games.map(g => '<option value="' + esc(g.match_id) + '">' + esc((g.likely ? '★ ' : '') + [fmtDate(g.date), g.map, ({ competitive: 'Competitive', unrated: 'Unrated', premier: 'Premier', custom: 'Scrim / custom', swiftplay: 'Swiftplay' })[g.queue] || g.queue, g.score && g.score[0] != null ? g.score[0] + '–' + g.score[1] : '', g.players + ' of ours'].filter(Boolean).join(' · ')) + '</option>').join('') + '</select><button class="btn small" id="vsriotgo">Add stats</button></div><p class="small muted" style="margin:6px 0 0">★ = same day' + (r.map ? ' and map' : '') + ' as this VOD.</p>'
+      : '<p class="small muted" style="margin:8px 0 0">No Riot games found for your linked players. Players need to link their Riot ID and update their stats first.</p>';
+    else riot += '<div style="margin-top:8px"><button class="btn small ghost" id="vsriot">Find the game</button></div>';
+    riot += '</div>';
+    let board = '<div class="vs-sec"><b>From the video\'s scoreboard</b> <span class="small muted">' + (isFile ? 'AI reads the end-of-game scoreboard. Check the numbers before saving.' : 'Only works on uploaded video files. YouTube and Twitch don\'t let apps read their videos, so use Riot\'s match data for this VOD.') + '</span>';
+    if (isFile) {
+      if (reading) board += '<p class="small" style="margin:8px 0 0">Reading the scoreboard… this takes a few minutes. <button class="btn small ghost" id="vscheck">Check now</button></p>';
+      else if (rows0.length) {
+        board += (sb0 && sb0.timestamp_seconds != null ? '<p class="small muted" style="margin:6px 0">Scoreboard at <a href="#" id="vsts">' + fmtTs(sb0.timestamp_seconds) + '</a>' + (sb0.team_a_score != null ? ' · final ' + esc((sb0.team_a_name || 'Team A') + ' ' + sb0.team_a_score + '–' + sb0.team_b_score + ' ' + (sb0.team_b_name || 'Team B')) : '') + '</p>' : '') +
+          '<div class="tablewrap"><table class="vs-tbl"><thead><tr><th>Read as</th><th>Player</th><th>Agent</th><th class="num">ACS</th><th class="num">K</th><th class="num">D</th><th class="num">A</th><th class="num">FK</th><th class="num">FD</th><th class="num">HS kills</th></tr></thead><tbody>' +
+          rows0.map((x, i) => { const g = guess(x.player);
+            return '<tr data-vsr="' + i + '"><td><b>' + esc(x.player || '?') + '</b><div class="small muted">' + esc([x.team, x.confidence && x.confidence !== 'high' ? x.confidence + ' confidence' : ''].filter(Boolean).join(' · ')) + '</div></td>' +
+              '<td><select data-f="player"><option value="">Skip (not ours)</option>' + roster.map(p => { const n = p.ign || p.name; return '<option' + (n === g ? ' selected' : '') + '>' + esc(n) + '</option>'; }).join('') + '</select></td>' +
+              '<td><input data-f="agent" value="' + esc(x.agent || '') + '" style="width:80px"></td>' +
+              ['acs', 'kills', 'deaths', 'assists', 'first_kills', 'first_deaths', 'hs_kills'].map(k => '<td class="num"><input data-f="' + k + '" inputmode="numeric" value="' + esc(num(x[k])) + '" style="width:48px"></td>').join('') + '</tr>'; }).join('') +
+          '</tbody></table></div><div class="row" style="gap:8px;margin-top:8px"><button class="btn small" id="vssave">Save to player stats</button><button class="btn small ghost" id="vsread">Read again</button></div>';
+      } else board += '<div style="margin-top:8px"><button class="btn small ghost" id="vsread">Read the scoreboard</button></div>';
+    }
+    board += '</div>';
+    box.innerHTML = panel('Get player stats', '', status + riot + board);
+    if ($('#vsts', box)) $('#vsts', box).onclick = e => { e.preventDefault(); seek(sb0.timestamp_seconds); };
+    if ($('#vsriot', box)) $('#vsriot', box).onclick = async () => { const b = $('#vsriot', box); b.disabled = true; b.textContent = 'Looking…';
+      try { const res = await riotCall({ action: 'vod_riot_games', review_id: r.id }); games = res.games || []; mode = 'riot'; draw(); } catch (err) { toast(err.message, 8000); b.disabled = false; b.textContent = 'Find the game'; } };
+    if ($('#vsriotgo', box)) $('#vsriotgo', box).onclick = async () => { const b = $('#vsriotgo', box); b.disabled = true; b.textContent = 'Adding…';
+      try { const res = await riotCall({ action: 'vod_riot_stats', review_id: r.id, match_id: $('#vsgame', box).value });
+        toast('Stats added for ' + (res.players || []).join(', ') + (res.replay ? ' · 2D replay added too' : ''), 7000); S.cache = {}; render(); }
+      catch (err) { toast(err.message, 8000); b.disabled = false; b.textContent = 'Add stats'; } };
+    if ($('#vsread', box)) $('#vsread', box).onclick = async () => { const b = $('#vsread', box); b.disabled = true; b.textContent = 'Starting…';
+      try { const { data, error } = await sb.functions.invoke('youtube-vod-ingest', { body: { action: 'read_scoreboard', review_id: r.id } });
+        if (error) { let m = error.message; try { const j = await error.context.json(); if (j && j.error) m = j.error; } catch (e) { /* keep */ } throw new Error(m); }
+        if (data && data.error) throw new Error(data.error);
+        toast('Reading the scoreboard. Check back in a few minutes.', 7000); S.cache = {}; render(); }
+      catch (err) { toast(err.message, 9000); b.disabled = false; b.textContent = 'Read the scoreboard'; } };
+    if ($('#vscheck', box)) $('#vscheck', box).onclick = async () => { const b = $('#vscheck', box); b.disabled = true; b.textContent = 'Checking…';
+      try { const { data } = await sb.functions.invoke('youtube-vod-ingest', { body: { action: 'poll_upload_analysis', review_id: r.id } });
+        if (data && data.status === 'completed') toast('Scoreboard read. Check the numbers, then save.'); else if (data && data.status === 'failed') toast(data.error || 'Couldn\'t read the scoreboard', 8000); else toast('Still reading…');
+        S.cache = {}; render(); } catch (err) { toast(err.message); b.disabled = false; b.textContent = 'Check now'; } };
+    if ($('#vssave', box)) $('#vssave', box).onclick = async () => {
+      const R = sb0 && sb0.team_a_score != null && sb0.team_b_score != null ? Number(sb0.team_a_score) + Number(sb0.team_b_score) : null;
+      const toN = v => { const n = parseInt(String(v).trim(), 10); return isNaN(n) ? null : n; };
+      const out = $$('[data-vsr]', box).map(tr => { const g = k => $('[data-f="' + k + '"]', tr).value; const player = g('player'); if (!player) return null;
+        const k = toN(g('kills')), d = toN(g('deaths')), hs = toN(g('hs_kills')), acs = toN(g('acs'));
+        return { team_id: S.me.team_id, date: r.date || todayISO(), map: r.map || (sb0 && sb0.map) || null, player, agent: g('agent').trim() || null, rounds: R, kills: k, deaths: d, assists: toN(g('assists')),
+          kd: k != null && d != null ? (d ? +(k / d).toFixed(2) : k) : null, first_kills: toN(g('first_kills')), first_deaths: toN(g('first_deaths')), hs_kills: hs, hs_kill_pct: hs != null && k ? +(hs / k).toFixed(3) : null,
+          source: 'VOD scoreboard', review_id: r.id, notes: (acs != null ? 'ACS ' + acs + ' · ' : '') + 'read from the VOD scoreboard' }; }).filter(Boolean);
+      if (!out.length) { toast('Pick which of your players each row is first'); return; }
+      const dup = out.map(x => x.player).filter((x, i, a) => a.indexOf(x) !== i); if (dup.length) { toast(dup[0] + ' is picked twice'); return; }
+      const b = $('#vssave', box); b.disabled = true; b.textContent = 'Saving…';
+      try { for (const x of fromVod) await db.remove('player_stats', x.id); await db.insert('player_stats', out);
+        toast('Saved stats for ' + out.map(x => x.player).join(', ')); S.cache = {}; render(); }
+      catch (err) { toast('Couldn\'t save: ' + err.message, 8000); b.disabled = false; b.textContent = 'Save to player stats'; }
+    };
+  };
+  draw();
 }
 // expose pure helpers for tests
 window.__TEAMHUB__ = { vrfMatchId: vrfMatchId, rpAnalyze: rpAnalyze, goalValue: goalValue, tryAvg: tryAvg, compStats: compStats, lineChart: lineChart, teamAnalytics: teamAnalytics, playerAnalytics: playerAnalytics, buildInsights: buildInsights, makePracticePlan: makePracticePlan, metricValue: metricValue, md: md, planImport: planImport, mergeWork: mergeWork, coerce: coerce, compAnalysis: compAnalysis, calcStreak: calcStreak, parseCSV: parseCSV, TABLES: TABLES, normName: normName };
