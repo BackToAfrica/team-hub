@@ -1149,3 +1149,26 @@ td.rp-good { color: var(--good); font-weight: 600; background: color-mix(in srgb
 .rp-pl.est { opacity: .5; }
 .rp-pl.est .rp-dot { stroke: rgba(255, 255, 255, .85); stroke-dasharray: 5 4; stroke-width: 2.5; }
 .rp-pl.est.dim { opacity: .2; }
+/* replays: header, utility markers, work-on forms */
+.rp-headctl { display: grid; gap: 8px; justify-items: end; }
+.rp-headctl input { width: 190px; }
+.rp-utilbar { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--line); }
+.rp-utilbar select { width: auto; }
+.rp-utilbar .btn.on { background: var(--accent); color: #fff; border-color: var(--accent); }
+.rp-ulist { display: flex; flex-wrap: wrap; gap: 5px; width: 100%; }
+.rp-uchip { font-size: .8rem; border: 1px solid var(--line); border-radius: 6px; padding: 2px 7px; border-left-width: 3px; }
+.rp-uchip.us { border-left-color: var(--good); } .rp-uchip.them { border-left-color: var(--accent); } .rp-uchip.blue { border-left-color: #5aa9ff; }
+#rpsvg.placing { cursor: crosshair; }
+.rp-u circle { stroke-width: 3; }
+.rp-u.smoke circle { fill: rgba(150, 165, 190, .55); stroke: rgba(210, 220, 235, .9); }
+.rp-u.smoke.them circle { fill: rgba(190, 150, 160, .5); }
+.rp-u.molly circle { fill: rgba(255, 120, 40, .35); stroke: #ff8a3d; stroke-dasharray: 6 4; }
+.rp-u.flash circle { fill: rgba(255, 240, 150, .55); stroke: #ffe066; }
+.rp-u.other circle { fill: rgba(170, 120, 255, .3); stroke: #b08cff; }
+.rp-u.wall line { stroke: #7fe3ff; stroke-width: 9; stroke-linecap: round; opacity: .85; }
+.rp-u text { fill: #fff; font: 600 15px Geist, sans-serif; paint-order: stroke; stroke: #0b0f14; stroke-width: 3px; }
+.rp-ticks i.ut { background: #9fb3d1; top: 6px; height: 4px; width: 8px; border-radius: 2px; }
+.rp-wo { display: grid; gap: 6px; margin-top: 6px; grid-template-columns: repeat(3, auto); align-items: start; }
+.rp-wo textarea, .rp-wo > .row, .rp-wo input[name="opp"] { grid-column: 1 / -1; }
+.rp-wo select { width: auto; }
+.rp-trec td, .rp-trec th { white-space: nowrap; }
