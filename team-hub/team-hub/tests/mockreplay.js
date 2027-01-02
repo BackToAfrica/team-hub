@@ -45,5 +45,19 @@
   gen(7, 1, 1, 'BRBBRBBRBBRB' + 'RBBRBRBBBB');
   gen(11, 2, 3, 'RRBBRBBRRBRB' + 'BBRBRRBBBB');
   gen(23, 3, 6, 'BBRRBBRBBRBB' + 'RRBBRBB');
+  gen(31, 4, 2, 'RBRRBRRBRRBR' + 'BRRBRRRR');
+  DB.replays.forEach(r => { r.kind = 'team'; r.source = r.id === 1 ? 'upload' : 'auto'; r.opponent = r.id === 2 ? 'Ghost Gaming' : null; r.their_team = null; });
+  // replay 4: one of Ghost Gaming's own games, pulled by scouting (they were Red)
+  const sc = DB.replays.find(r => r.id === 4); Object.assign(sc, { kind: 'scout', source: 'scout', opponent: 'Ghost Gaming', their_team: 'Red', our_team: null });
+  DB.replay_utils = [{ id: 1, replay_id: 1, team_id: 1, user_id: 'u-coach', round: 0, ms: 20000, kind: 'smoke', dur: 15000, x: 1822, y: -6713, x2: null, y2: null, side: 'them', label: null }];
   DB.replay_notes = [{ id: 1, replay_id: 1, team_id: 1, user_id: 'u-coach', round: 0, ms: 30000, kind: 'bad', body: 'Nobody checks Long here', created_at: new Date().toISOString() }];
 })();
+// With ?maps=1, answer valorant-api.com's map list with a stand-in Haven (the test machine can't reach the real site)
+if (/[?&]maps=1/.test(location.search)) {
+  const realFetch = window.fetch.bind(window);
+  const icon = 'data:image/svg+xml;base64,' + btoa('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><rect x="10" y="10" width="80" height="80" fill="#667" /></svg>');
+  const haven = { displayName: 'Haven', uuid: '2bee0dc9-4ffe-519b-1cbd-7fbe763a6047', xMultiplier: 0.000075, yMultiplier: -0.000075, xScalarToAdd: 1.09345, yScalarToAdd: 0.642728, displayIcon: icon,
+    callouts: [['A', 'Long', 6210, -6901], ['A', 'Site', 6309, -9226], ['B', 'Site', 1885, -9231], ['C', 'Site', -2378, -9011], ['Mid', 'Courtyard', 1822, -6713], ['C', 'Long', -3357, -5991], ['Attacker Side', 'Spawn', 1742, -2643]]
+      .map(([s, r, x, y]) => ({ superRegionName: s, regionName: r, location: { x, y } })) };
+  window.fetch = (u, o) => /valorant-api\.com\/v1\/maps/.test(String(u)) ? Promise.resolve(new Response(JSON.stringify({ data: [haven] }), { headers: { 'Content-Type': 'application/json' } })) : realFetch(u, o);
+}
