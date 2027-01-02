@@ -318,16 +318,54 @@ async function importReplay(admin: SupabaseClient, teamId: number, uid: string, 
     catch (e) { lastErr = e instanceof Error ? e.message : String(e); if (/rate limit/i.test(lastErr)) throw e; }
   }
   if (!match) throw new Error("Riot doesn't have this game. Replays only work for games from the last few weeks." + (lastErr ? " (" + lastErr + ")" : ""));
+  return await storeReplay(admin, teamId, match, region, { uploaded_by: uid, source: "upload" });
+}
+// Save one match as a replay for a team. Team games work out our side from linked players; scouting games store the opponent's side.
+async function storeReplay(admin: SupabaseClient, teamId: number, match: any, region: string,
+  o: { uploaded_by?: string | null; source: "upload" | "auto" | "scout"; kind?: "team" | "scout"; their_team?: string | null; opponent?: string | null; linked?: Map<string, any> }) {
   const data = normalizeReplay(match, region);
-  const linked = await teamPuuids(admin, teamId);
-  const side = ourSide(match, linked);
-  const t = (n: string) => data.teams.find((x: any) => x.t.toLowerCase() === n.toLowerCase());
-  const us = side ? t(side.team) : null;
-  const score = us ? `${us.w}-${us.l}` : data.teams.map((x: any) => x.w).join("-");
-  const row = { team_id: teamId, match_id: matchId, uploaded_by: uid, map: data.map, queue: data.queue, started_at: data.started_at, score, our_team: side?.team || null, data };
+  const matchId = data.match_id;
+  if (!matchId) throw new Error("no match id");
+  const t = (n: string) => data.teams.find((x: any) => x.t.toLowerCase() === String(n).toLowerCase());
+  const row: Record<string, unknown> = { team_id: teamId, match_id: matchId, map: data.map, queue: data.queue, started_at: data.started_at, data, source: o.source, kind: o.kind || "team" };
+  if (o.uploaded_by) row.uploaded_by = o.uploaded_by;
+  if (o.opponent) row.opponent = o.opponent;
+  let our: string | null = null;
+  if ((o.kind || "team") === "team") {
+    const side = ourSide(match, (o.linked || await teamPuuids(admin, teamId)) as Map<string, any>);
+    our = side?.team || null;
+    row.our_team = our;
+    const us = our ? t(our) : null;
+    row.score = us ? `${us.w}-${us.l}` : data.teams.map((x: any) => x.w).join("-");
+  } else {
+    row.their_team = o.their_team || null;
+    const them = o.their_team ? t(o.their_team) : null;
+    row.score = them ? `${them.w}-${them.l}` : data.teams.map((x: any) => x.w).join("-");
+  }
   const { data: saved, error } = await admin.from("replays").upsert(row, { onConflict: "team_id,match_id" }).select("id").single();
   if (error) throw new Error(error.message);
-  return { id: saved.id, map: data.map, score, our_team: side?.team || null };
+  return { id: saved.id, map: data.map, score: row.score as string, our_team: our };
+}
+// Scrims (custom games) and Premier games with 3+ of the team on one side become replays on their own, no file needed.
+async function autoImportReplays(admin: SupabaseClient, teamId: number | null, matches: any[], region: string) {
+  if (!teamId) return 0;
+  const cand = matches.filter((m) => ["custom", "premier"].includes(String(m?.metadata?.queue?.id || m?.metadata?.queue?.name || "").toLowerCase()) && (m.rounds || []).length && (m.kills || []).length);
+  if (!cand.length) return 0;
+  const ids = cand.map((m) => m.metadata?.match_id).filter(Boolean);
+  const { data: have } = await admin.from("replays").select("match_id").eq("team_id", teamId).in("match_id", ids);
+  const done = new Set((have || []).map((x: any) => x.match_id));
+  const linked = await teamPuuids(admin, teamId) as Map<string, any>;
+  let n = 0;
+  for (const m of cand) {
+    const id = m.metadata?.match_id;
+    if (!id || done.has(id)) continue;
+    const side = ourSide(m, linked);
+    if (!side || side.n < SCRIM_MIN) continue;
+    let opponent: string | null = null;
+    try { const { data: mrow } = await admin.from("matches").select("opponent").eq("riot_match_id", id).maybeSingle(); if (mrow?.opponent && !/from riot/i.test(mrow.opponent)) opponent = mrow.opponent; } catch (_) { /* optional */ }
+    try { await storeReplay(admin, teamId, m, region, { source: "auto", linked, opponent }); n++; } catch (_) { /* one bad game shouldn't stop the sync */ }
+  }
+  return n;
 }
 
 async function teamPuuids(admin: SupabaseClient, teamId: number) {
@@ -441,6 +479,8 @@ async function syncUser(admin: SupabaseClient, userId: string, force = false) {
     if (error) throw new Error(error.message);
   }
   const scrims = await autoImportScrims(admin, prof?.team_id ?? null, matches);
+  let replays = 0;
+  try { replays = await autoImportReplays(admin, prof?.team_id ?? null, matches, link.region); } catch (_) { /* replays are a bonus */ }
   const rank = await fetchRank(link.region, link.puuid);
   // summary over the last 20 real 5v5 games
   const { data: last } = await admin.from("riot_matches").select("*").eq("user_id", userId).order("started_at", { ascending: false }).limit(80);
@@ -466,7 +506,7 @@ async function syncUser(admin: SupabaseClient, userId: string, force = false) {
   if (rank) Object.assign(row, rank, { rank_at: new Date().toISOString() });
   await admin.from("riot_summary").upsert(row, { onConflict: "user_id" });
   await admin.from("riot_links").update({ synced_at: new Date().toISOString() }).eq("user_id", userId);
-  return { linked: true, new_games: rows.length, scrims, rank: rank?.rank || null };
+  return { linked: true, new_games: rows.length, scrims, replays, rank: rank?.rank || null };
 }
 
 // Scheduled sync (pg_cron every 20 min): refresh the linked players who haven't synced in the last 50 minutes.
@@ -527,7 +567,7 @@ function scoutPlayer(riotId: string, puuid: string, matches: any[], rank: any) {
     agents, maps: tally("map"), main_role: [...roles.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] || null, recent: games, events };
 }
 async function scoutTeam(riotIds: string[]) {
-  const players: any[] = []; const raw = new Map<string, any>(); const puuids = new Map<string, string>();
+  const players: any[] = []; const raw = new Map<string, any>(); const puuids = new Map<string, string>(); const regionOf = new Map<string, string>(); const games: any[] = [];
   for (const id of riotIds) {
     const m = id.match(/^(.{3,16})#([A-Za-z0-9]{2,5})$/);
     if (!m) { players.push({ riot_id: id, error: "Not a Riot ID (Name#TAG)" }); continue; }
@@ -538,7 +578,7 @@ async function scoutTeam(riotIds: string[]) {
       const name = `${acc.body.data.name || m[1]}#${acc.body.data.tag || m[2]}`;
       const r = await henrik(`/valorant/v4/by-puuid/matches/${region}/pc/${puuid}?size=10`);
       const list: any[] = r.notFound ? [] : (r.body?.data || []);
-      for (const x of list) if (x?.metadata?.match_id) raw.set(x.metadata.match_id, x);
+      for (const x of list) if (x?.metadata?.match_id) { raw.set(x.metadata.match_id, x); if (!regionOf.has(x.metadata.match_id)) regionOf.set(x.metadata.match_id, region); }
       puuids.set(puuid, name);
       players.push(scoutPlayer(name, puuid, list, await fetchRank(region, puuid)));
     } catch (e) {
@@ -556,13 +596,14 @@ async function scoutTeam(riotIds: string[]) {
     for (const [t, ps] of by) {
       if (ps.length < 3) continue;
       const team = (m.teams || []).find((x: any) => String(x.team_id) === t) || {};
+      if ((m.kills || []).length && (m.rounds || []).length) games.push({ match: m, side: t, region: regionOf.get(m.metadata?.match_id) || "na" });
       together.push({ id: m.metadata?.match_id, at: m.metadata?.started_at || null, map: m.metadata?.map?.name || null, queue: String(m.metadata?.queue?.id || m.metadata?.queue?.name || "").toLowerCase(),
         won: team?.won ?? null, score: team?.rounds ? `${team.rounds.won ?? 0}-${team.rounds.lost ?? 0}` : null,
         comp: (m.players || []).filter((p: any) => teamOf(p) === t).map((p: any) => ({ agent: p.agent?.name || null, name: puuids.get(pidOf(p)) || null })) });
     }
   }
   together.sort((a, b) => String(b.at || "").localeCompare(String(a.at || "")));
-  return { players, together, scouted_at: new Date().toISOString() };
+  return { players, together, scouted_at: new Date().toISOString(), games };
 }
 
 // ---------------------------------------------------------------- Discord scrim summary
@@ -880,10 +921,17 @@ Deno.serve(async (req: Request) => {
       if (!opponent) return json({ error: "Which team is this?" }, 400);
       const ids = [...new Set((Array.isArray(body.riot_ids) ? body.riot_ids : []).map((x: unknown) => String(x).trim()).filter(Boolean))].slice(0, 7) as string[];
       if (!ids.length) return json({ error: "Add at least one Riot ID (Name#TAG)." }, 400);
-      const data = await scoutTeam(ids);
+      const full = await scoutTeam(ids);
+      const { games, ...data } = full as any;
+      // their games together become scouting replays: 2D rounds, positions, first fights, setups
+      let saved = 0;
+      for (const g of (games || []).slice(0, 12)) {
+        try { await storeReplay(admin, team, g.match, g.region, { source: "scout", kind: "scout", their_team: g.side, opponent, uploaded_by: uid }); saved++; } catch (_) { /* skip */ }
+      }
+      (data as any).replays_saved = saved;
       const { data: row, error } = await admin.from("opponent_scouts").insert({ team_id: team, opponent, riot_ids: ids, data, created_by: uid }).select("id").single();
       if (error) throw new Error(error.message);
-      return json({ ok: true, id: row.id, data });
+      return json({ ok: true, id: row.id, data, replays_saved: saved });
     }
     return json({ error: "Unknown action" }, 400);
   } catch (e) {
